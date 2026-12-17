@@ -1,0 +1,42 @@
+[2026-12-17 13:28:47 +0530] [4401] [INFO] Starting gunicorn 27.0.1
+[2026-12-17 13:28:47 +0530] [4401] [INFO] Listening at: http://127.0.0.1:8000 (4401)
+[2026-12-17 13:28:47 +0530] [4401] [INFO] Using worker: gthread
+[2026-12-17 13:28:47 +0530] [4405] [INFO] Booting worker with pid: 4405
+[2026-12-17 13:28:47 +0530] [4410] [INFO] Booting worker with pid: 4410
+[2026-12-17 13:28:47 +0530] [4411] [INFO] Booting worker with pid: 4411
+[2026-12-17 13:28:47 +0530] [4412] [INFO] Booting worker with pid: 4412
+[2026-12-17 13:28:47 +0530] [4401] [INFO] Control socket listening at /Users/arjun/.gunicorn/gunicorn.ctl
+[2026-12-17 14:07:21 +0530] [4401] [INFO] Handling signal: term
+[2026-12-17 08:37:21 +0000] [4410] [INFO] Worker exiting (pid: 4410)
+[2026-12-17 08:37:21 +0000] [4411] [INFO] Worker exiting (pid: 4411)
+[2026-12-17 08:37:21 +0000] [4405] [INFO] Worker exiting (pid: 4405)
+[2026-12-17 08:37:21 +0000] [4412] [INFO] Worker exiting (pid: 4412)
+[2026-12-17 14:07:21 +0530] [4401] [INFO] Shutting down: Master
+[2026-12-17 14:08:02 +0530] [7803] [INFO] Starting gunicorn 27.0.1
+[2026-12-17 14:08:02 +0530] [7803] [INFO] Listening at: http://127.0.0.1:8000 (7803)
+[2026-12-17 14:08:02 +0530] [7803] [INFO] Using worker: gthread
+[2026-12-17 14:08:02 +0530] [7805] [INFO] Booting worker with pid: 7805
+[2026-12-17 14:08:02 +0530] [7806] [INFO] Booting worker with pid: 7806
+[2026-12-17 14:08:02 +0530] [7807] [INFO] Booting worker with pid: 7807
+[2026-12-17 14:08:02 +0530] [7808] [INFO] Booting worker with pid: 7808
+[2026-12-17 14:08:02 +0530] [7803] [INFO] Control socket listening at /Users/arjun/.gunicorn/gunicorn.ctl
+[2026-12-17 14:29:00 +0530] [7803] [INFO] Handling signal: term
+[2026-12-17 08:59:00 +0000] [7806] [INFO] Worker exiting (pid: 7806)
+[2026-12-17 08:59:00 +0000] [7808] [INFO] Worker exiting (pid: 7808)
+[2026-12-17 08:59:00 +0000] [7807] [INFO] Worker exiting (pid: 7807)
+[2026-12-17 08:59:00 +0000] [7805] [INFO] Worker exiting (pid: 7805)
+[2026-12-17 14:29:00 +0530] [7803] [INFO] Shutting down: Master
+[2026-12-17 14:30:51 +0530] [8727] [INFO] Starting gunicorn 27.0.1
+[2026-12-17 14:30:51 +0530] [8727] [INFO] Listening at: http://127.0.0.1:8000 (8727)
+[2026-12-17 14:30:51 +0530] [8727] [INFO] Using worker: gthread
+[2026-12-17 14:30:51 +0530] [8729] [INFO] Booting worker with pid: 8729
+[2026-12-17 14:30:51 +0530] [8730] [INFO] Booting worker with pid: 8730
+[2026-12-17 14:30:51 +0530] [8731] [INFO] Booting worker with pid: 8731
+[2026-12-17 14:30:51 +0530] [8733] [INFO] Booting worker with pid: 8733
+[2026-12-17 14:30:51 +0530] [8727] [INFO] Control socket listening at /Users/arjun/.gunicorn/gunicorn.ctl
+[2026-12-17 14:47:40 +0530] [8727] [INFO] Handling signal: term
+[2026-12-17 09:17:40 +0000] [8733] [INFO] Worker exiting (pid: 8733)
+[2026-12-17 09:17:40 +0000] [8729] [INFO] Worker exiting (pid: 8729)
+[2026-12-17 09:17:40 +0000] [8730] [INFO] Worker exiting (pid: 8730)
+[2026-12-17 09:17:40 +0000] [8731] [INFO] Worker exiting (pid: 8731)
+[2026-12-17 14:47:40 +0530] [8727] [INFO] Shutting down: Master

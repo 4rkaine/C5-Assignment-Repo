@@ -1,0 +1,29 @@
+{% extends "base.html" %}{% block title %}New order{% endblock %}{% block wrap_class %}narrow{% endblock %}
+{% block content %}
+<a class="crumb" href="{% url 'orders' %}">{% load ui %}{% icon "back" %}Worklist</a>
+<div class="page-head"><div class="titles"><h1>New order</h1><div class="sub">Book a scan for a registered patient.</div></div></div>
+<form method="post" class="panel" novalidate><div class="body">{% csrf_token %}
+  {{ form.non_field_errors }}
+  <div class="form-section">
+    <h3>Patient</h3>
+    {% include "partials/field.html" with field=form.patient_mrn %}
+    <p class="hint" style="margin-top:-.6rem">Not registered yet? <a href="{% url 'patient-new' %}">Register the patient first</a>.</p>
+  </div>
+  <div class="form-section">
+    <h3>Scan</h3>
+    {% if form.center.field.widget.is_hidden %}{{ form.center }}{% else %}{% include "partials/field.html" with field=form.center %}{% endif %}
+    <div class="form-grid">
+      {% include "partials/field.html" with field=form.procedure %}
+      {% include "partials/field.html" with field=form.priority %}
+      {% include "partials/field.html" with field=form.scheduled_at %}
+      {% include "partials/field.html" with field=form.pregnancy_status %}
+    </div>
+    <p class="hint" style="margin-top:-.6rem">Pregnancy status is required for procedures that screen for it when the patient is female.</p>
+  </div>
+  <div class="form-section">
+    <h3>Clinical</h3>
+    {% include "partials/field.html" with field=form.clinical_indication %}
+  </div>
+  <div class="action-bar"><a class="btn ghost" href="{% url 'orders' %}">Cancel</a><button>Create order</button></div>
+</div></form>
+{% endblock %}

@@ -1,0 +1,20 @@
+{% extends "base.html" %}{% load ui %}{% block title %}Patients{% endblock %}
+{% block content %}
+<div class="page-head"><div class="titles"><h1>Patients</h1><div class="sub">Registered patients. Patients don't log in; they receive report links.</div></div>
+  <div class="actions"><a class="btn" href="{% url 'patient-new' %}">{% icon "plus" %}Register patient</a></div></div>
+<form method="get" class="toolbar" role="search">
+  <div class="search">{% icon "search" %}<input name="q" value="{{ q }}" placeholder="Search MRN or name" aria-label="Search patients"></div>
+  <button class="sr-only">Search</button>{% if q %}<a class="btn ghost sm" href="{% url 'patients' %}">Clear</a>{% endif %}
+</form>
+<div class="panel"><div class="table-wrap"><table>
+  <thead><tr><th>Patient</th><th>MRN</th><th>Date of birth</th><th></th></tr></thead>
+  <tbody>
+  {% for p in patients %}<tr>
+    <td><a class="primary" href="{% url 'patient-detail' p.pk %}">{{ p.last_name }}, {{ p.first_name }}</a></td>
+    <td class="mono">{{ p.mrn }}</td><td class="tnum">{{ p.date_of_birth|date:"d M Y" }}</td>
+    <td style="text-align:right">{% if user.role == 'front_desk' or user.role == 'admin' %}<a class="btn secondary sm" href="{% url 'order-new' %}?mrn={{ p.mrn }}">New order</a>{% endif %}</td></tr>
+  {% empty %}<tr><td colspan="4"><div class="empty">{% icon "users" %}<h3>{% if q %}No patients match “{{ q }}”{% else %}No patients registered{% endif %}</h3>
+    <p>{% if q %}Check the spelling or MRN, or register a new patient.{% else %}Register a patient before creating their first order.{% endif %}</p><a class="btn sm" href="{% url 'patient-new' %}">Register patient</a></div></td></tr>
+  {% endfor %}
+  </tbody></table></div></div>
+{% endblock %}

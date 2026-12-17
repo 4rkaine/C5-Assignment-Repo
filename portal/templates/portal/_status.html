@@ -1,0 +1,28 @@
+{% load ui %}
+<section class="status-card {{ p.state }}" aria-live="polite">
+  <div class="status-head">
+    <span class="status-icon">{% if p.state == 'ready' %}{% icon "check-circle" %}{% elif p.state == 'cancelled' %}{% icon "alert" %}{% else %}{% icon "clock" %}{% endif %}</span>
+    <div>
+      <div class="status-title">{% if p.state == 'ready' %}Report ready{% elif p.state == 'cancelled' %}Exam cancelled{% else %}Processing{% endif %}</div>
+      <div class="status-sub">
+        {% if p.state == 'ready' %}Your radiologist has reviewed your scan.
+        {% elif p.state == 'cancelled' %}Please contact the clinic if you weren't expecting this.
+        {% elif p.scan_pending %}Your scan is booked for {{ order.scheduled_at|date:"D j M, g:i A" }}.
+        {% else %}A radiologist is reviewing your scan.{% endif %}
+      </div>
+    </div>
+  </div>
+  {% if p.state == 'processing' %}
+    <div class="eta">
+      {% if p.overdue %}<strong>Taking a little longer than usual.</strong> We're working on it and it will be ready as soon as possible.
+      {% else %}<small>Estimated ready</small><strong>{{ p.eta|date:"D j M, g A" }}</strong>{% endif %}
+    </div>
+  {% endif %}
+  {% if p.state != 'cancelled' %}
+  <ol class="steps" aria-label="Progress">
+    <li class="{% if p.step > 1 %}done{% elif p.step == 1 %}current{% endif %}"><span class="dot"></span>Booked</li>
+    <li class="{% if p.step > 2 %}done{% elif p.step == 2 %}current{% endif %}"><span class="dot"></span>Being reviewed</li>
+    <li class="{% if p.step == 3 %}done{% endif %}"><span class="dot"></span>Report ready</li>
+  </ol>
+  {% endif %}
+</section>

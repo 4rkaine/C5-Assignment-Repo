@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% load ui %}{% block title %}{{ p.last_name }}{% endblock %}
+{% block content %}
+<a class="crumb" href="{% url 'patients' %}">{% icon "back" %}Patients</a>
+<div class="page-head"><div class="titles"><h1>{{ p.last_name }}, {{ p.first_name }}</h1><div class="sub"><span class="mono">{{ p.mrn }}</span><span>{{ p.date_of_birth|date:"d M Y" }} · {{ p.get_sex_display }}</span></div></div>
+  <div class="actions"><a class="btn secondary" href="{% url 'patient-edit' p.pk %}">Edit</a>
+    {% if user.role == 'front_desk' or user.role == 'admin' %}<a class="btn" href="{% url 'order-new' %}?mrn={{ p.mrn }}">{% icon "plus" %}New order</a>{% endif %}</div></div>
+<div class="grid-2">
+  <section class="panel"><header><h2>Orders</h2></header>
+    <div class="table-wrap"><table><thead><tr><th>Accession</th><th>Procedure</th><th>Status</th><th>Created</th></tr></thead><tbody>
+    {% for o in orders %}<tr><td><a class="acc primary" href="{% url 'order-detail' o.pk %}">{{ o.accession_number }}</a></td><td>{{ o.procedure.name }}</td>
+      <td><span class="pill {{ o.status }}">{{ o.get_status_display }}</span></td><td class="tnum">{{ o.created_at|date:"d M Y" }}</td></tr>
+    {% empty %}<tr><td colspan="4"><div class="empty"><h3>No orders yet</h3></div></td></tr>{% endfor %}
+    </tbody></table></div></section>
+  <section class="panel"><header><h2>Contact</h2></header><div class="body"><dl class="facts" style="grid-template-columns:5rem 1fr">
+    <dt>Phone</dt><dd>{{ p.phone|default:"—" }}</dd><dt>Email</dt><dd>{{ p.email|default:"—" }}</dd></dl></div></section>
+</div>
+{% endblock %}

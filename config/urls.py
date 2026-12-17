@@ -1,0 +1,17 @@
+from django.contrib import admin
+from django.urls import include, path
+from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
+
+from sharing.views import shared_report
+
+urlpatterns = [
+    path("admin/", admin.site.urls),
+    path("api/v1/", include("config.api")),
+    path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
+    path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="docs"),
+    # Patient-facing, no login. Serve this on its own domain in production; see README.
+    path("r/<str:token>/", shared_report, name="shared-report"),
+    path("patient/", include("portal.urls")),
+    # Staff UI (login at "/", worklist, orders, reports, patients). Keep last.
+    path("", include("web.urls")),
+]

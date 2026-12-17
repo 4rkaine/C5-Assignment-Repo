@@ -1,0 +1,14 @@
+{% extends "portal/base.html" %}{% load ui %}{% block title %}View your results{% endblock %}
+{% block home_url %}{% url 'portal-login' %}{% endblock %}
+{% block main %}
+<section class="portal-card hero">
+  <h1>View your scan results</h1>
+  <p class="lede">Enter the email address you gave when you booked. We'll send you a one-time code, no password needed.</p>
+  <form method="post" novalidate>{% csrf_token %}
+    <div class="field"><label for="email">Email address</label>
+      <input id="email" name="email" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" required autofocus></div>
+    <button class="block lg">Send me a code</button>
+  </form>
+  <p class="hint center">Have a secure link from the clinic? Just open it, no sign-in needed.</p>
+</section>
+{% endblock %}

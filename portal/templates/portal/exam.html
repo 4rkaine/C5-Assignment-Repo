@@ -1,0 +1,19 @@
+{% extends "portal/base.html" %}{% load ui %}{% block title %}{{ order.procedure.name }}{% endblock %}
+{% block home_url %}{% if token_mode %}{% url 'portal-login' %}{% else %}{% url 'portal-home' %}{% endif %}{% endblock %}
+{% block bar_right %}{% if not token_mode %}<form method="post" action="{% url 'portal-logout' %}">{% csrf_token %}<button class="ghost sm">Sign out</button></form>{% endif %}{% endblock %}
+{% block main %}
+{% if not token_mode %}<a class="crumb" href="{% url 'portal-home' %}">{% icon "back" %}All results</a>{% endif %}
+<h1 class="portal-title">{{ order.procedure.name }}</h1>
+<p class="lede">{{ order.created_at|date:"j F Y" }} · {{ order.center.name }}{% if order.patient.first_name %} · {{ order.patient.first_name|title }}{% endif %}</p>
+
+{% include "portal/_status.html" %}
+
+{% if p.state == 'ready' %}
+<article class="portal-card report-doc">
+  <div class="doc-head"><h2>Your report</h2><button type="button" class="secondary sm no-print" onclick="window.print()">{% icon "print" %}Print</button></div>
+  {% if p.version.number > 1 %}<div class="msg info" style="margin-bottom:var(--s4)">{% icon "info" %}<span>This report was updated on {{ p.version.signed_at|date:"j F Y" }}.</span></div>{% endif %}
+  {% for key, text in p.version.sections.items %}{% if text %}<section><h4>{{ key|capfirst }}</h4><div class="text">{{ text }}</div></section>{% endif %}{% endfor %}
+  <p class="muted fine">Signed electronically on {{ p.version.signed_at|date:"j F Y" }}. This report is for you and your doctor. Please discuss the results with them.</p>
+</article>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,12 @@
+{% extends "base_public.html" %}{% load ui %}
+{% block body %}
+<div class="portal">
+  <header class="portal-bar">
+    <a class="brand" href="{% block home_url %}{% url 'portal-home' %}{% endblock %}"><span class="brand-mark">{% icon "scan" %}</span>Radiology</a>
+    {% block bar_right %}{% endblock %}
+  </header>
+  {% if messages %}<div class="messages" role="status">{% for m in messages %}<div class="msg {{ m.tags }}">{% if m.tags == 'error' %}{% icon "alert" %}{% else %}{% icon "info" %}{% endif %}<span>{{ m }}</span></div>{% endfor %}</div>{% endif %}
+  <main>{% block main %}{% endblock %}</main>
+  <footer class="portal-foot">{% icon "shield" %}<span>Your results are private. Questions about your exam? Please contact the clinic that referred you.</span></footer>
+</div>
+{% endblock %}

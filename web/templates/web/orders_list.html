@@ -1,0 +1,44 @@
+{% extends "base.html" %}{% load ui %}{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div class="titles"><h1>{{ title }}</h1><div class="sub">{% if active_scope %}Active orders{% elif f.scope == 'all' %}All history{% else %}Filtered by status{% endif %}{% if user.is_radiologist %} assigned to you{% endif %}</div></div>
+  <div class="actions">{% if user.role == 'front_desk' or user.role == 'admin' %}<a class="btn" href="{% url 'order-new' %}">{% icon "plus" %}New order</a>{% endif %}</div>
+</div>
+
+<nav class="tabs" aria-label="Status">
+  {% for t in tabs %}<a href="{{ t.url }}" {% if t.active %}aria-current="true"{% endif %}>{{ t.label }}</a>{% endfor %}
+</nav>
+
+<form method="get" class="toolbar" data-autosubmit role="search">
+  {% if f.status %}<input type="hidden" name="status" value="{{ f.status }}">{% endif %}{% if f.scope %}<input type="hidden" name="scope" value="{{ f.scope }}">{% endif %}
+  <div class="search">{% icon "search" %}<input name="q" value="{{ f.q }}" placeholder="Search accession, MRN or patient name" aria-label="Search orders"></div>
+  {% if multi_center %}<select name="center" aria-label="Imaging center"><option value="">All centers</option>
+    {% for c in centers %}<option value="{{ c.pk }}" {% if f.center == c.pk|stringformat:'s' %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select>{% endif %}
+  <select name="modality" aria-label="Modality"><option value="">All modalities</option>
+    {% for v,l in modalities %}<option value="{{ v }}" {% if f.modality == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+  <select name="priority" aria-label="Priority"><option value="">Any priority</option>
+    {% for v,l in priorities %}<option value="{{ v }}" {% if f.priority == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+  {% if radiologists %}<select name="assigned_to" aria-label="Assigned to"><option value="">Anyone</option>
+    <option value="unassigned" {% if f.assigned_to == 'unassigned' %}selected{% endif %}>Unassigned</option>
+    {% for r in radiologists %}<option value="{{ r.pk }}" {% if f.assigned_to == r.pk|stringformat:'s' %}selected{% endif %}>{{ r|user_label }}</option>{% endfor %}</select>{% endif %}
+  <button class="sr-only">Apply</button>
+  {% if filtered %}<a class="btn ghost sm" href="{% url 'orders' %}">Clear filters</a>{% endif %}
+</form>
+
+{% if active_scope and f.q %}<p class="muted fine" style="margin:0 0 var(--s3)">Searching active orders. <a href="{{ all_url }}">Search all history</a></p>{% endif %}
+<div class="panel"><div class="table-wrap">
+<table>
+  <thead><tr><th>Accession</th><th>Patient</th><th>Procedure</th>{% if multi_center %}<th>Center</th>{% endif %}<th>Status</th><th>Radiologist</th><th>Created</th></tr></thead>
+  <tbody>
+  {% include "web/_order_rows.html" %}
+  {% if not orders %}
+  <tr><td colspan="7"><div class="empty">{% icon "list" %}
+    <h3>{% if filtered %}No orders match these filters{% else %}No orders yet{% endif %}</h3>
+    <p>{% if filtered and active_scope %}Nothing active matches. It may be a completed order: <a href="{{ all_url }}">search all history</a>.{% elif filtered %}Try a different status or clear the filters.{% elif user.role == 'front_desk' or user.role == 'admin' %}Create the first order to start the workflow.{% else %}New orders appear here as they are created or assigned to you.{% endif %}</p>
+    {% if filtered %}<a class="btn secondary sm" href="{% url 'orders' %}">Clear filters</a>{% elif user.role == 'front_desk' or user.role == 'admin' %}<a class="btn sm" href="{% url 'order-new' %}">New order</a>{% endif %}
+  </div></td></tr>
+  {% endif %}
+  </tbody>
+</table></div></div>
+{% if next_qs %}<div class="more" data-next="?{{ next_qs }}" role="status"><span class="spinner" aria-hidden="true"></span>Loading more orders…<noscript> <a href="?{{ next_qs }}">Older orders</a></noscript></div>{% endif %}
+{% endblock %}

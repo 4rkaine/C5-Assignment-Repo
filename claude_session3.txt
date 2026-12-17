@@ -1,0 +1,892 @@
+## You
+
+> I want to create an app for automated radiology. The app needs to handle the scan booking by front desk, order tracking by staff, radiologist view and sign, and patient viewing the report. Here's the sequence:
+> 
+> 1. The front desk creates an order for a patient and a scan, for example "CT brain". 2. Show a worklist of orders with their status, which staff can search and filter. 3. Assign an order to a radiologist. 4. Let the radiologist write a report from the templates configured in the system, sign it, and amend it later. Keep every version. 5. Produce a PDF of the signed report. 6. Share the report with the patient through a secure link.
+> 
+> Here is my initial thought for tech stack and architecture, let me know if this is fine. I first want to build scaffolding for core functionality, not an entire working app. No payments, no image store etc., just workflow.
+> 
+> We can use a python django backend, which should already have support for auth, RBAC, and async jobs like report generation. 
+> 
+> Can we serve the frontend pages via django? Speed is crucial, we want sub 100ms p95 at 1M user scale. Or is it better to setup a react frontend for this? DB can be postgres because we are handling simple schema data - users, orders. Everything else can be read from these/attached with these.
+> 
+> Don
+
+## Claude
+
+> Your stack is fine. Two of the assumptions behind it need correcting, though, and they affect what we build. Also, your message cuts off at "Don". Can you send the rest before I start?
+> 
+> ## Django + Postgres: yes, with two changes
+> 
+> **Background jobs aren't fully built in.** Django 6.0 added a built-in tasks API (`django.tasks`), but it only ships backends for development and testing. In production you need a separate worker. I'd use **Procrastinate** or the **django-tasks database backend**. Both keep the job queue in Postgres, so you don't need Redis or another service. If you later need heavier job routing, Celery is the standard choice.
+> 
+> **Role-based access is only partly built in.** Django's groups and permissions handle "radiologists can sign reports". They don't handle "only the radiologist assigned to this order can sign it". That per-order check is a few lines in a service layer, and I'd write it that way rather than adding a library.
+> 
+> ## Django templates vs. React
+> 
+> The framework won't decide whether you hit sub-100ms p95. Your server response time and your database queries will. A React app talks to an API that has to be just as fast. For this workflow I'd use **Django templates + HTMX**:
+> 
+> - The worklist (search, filter, paging) works well with HTMX: each filter change returns a small piece of server-rendered HTML.
+> - It means one codebase, one deploy and no API layer to keep in sync with the UI.
+> - The report editor is the one screen that might need more interaction. If it does, we can drop a small JavaScript component into that page without converting the whole app to React.
+> 
+> I'd put the business logic (creating orders, assigning, signing, amending) in plain Python service functions, not in the views. That way a REST API (Django REST Framework) can be added later for a mobile app or for hospital system integrations without rewriting anything.
+> 
+> **What actually gets you to sub-100ms at 1M users:**
+> - **Indexes:** a composite index on `(status, assigned_to, created_at)` for the worklist, and Postgres's trigram search (`pg_trgm`) for searching patient names and record numbers.
+> - **Paging:** page by "rows after the last one shown" rather than numbered pages, which slow down deep into a large table.
+> - **Queries:** fetch related data in the same query (`select_related`) so a page doesn't fire one query per row.
+> - **Database connections:** use a connection pool (built into Django 5.1+ with psycopg, or PgBouncer).
+> - **Keep slow work off the request:** generate PDFs in the worker. The patient's link then serves a finished file from storage, which is cheap even at high traffic.
+> - **Plan for concurrent users:** 1M total users is mostly patients opening a link now and then. The heavy, constant load comes from staff using the worklist.
+> 
+> ## The schema needs more than users and orders
+> 
+> Treating "everything else" as attached to users and orders will cause trouble around versioning and audit:
+> 
+> | Model | Why it's separate |
+> |---|---|
+> | `Patient` | Patients usually don't log in, so they shouldn't be `User` rows. Holds the medical record number, date of birth and contact details. |
+> | `Procedure` | Catalog of scans ("CT brain"): modality, body part, default template. |
+> | `Order` | Patient + procedure + status state machine (`scheduled → in_progress → assigned → reported → signed → amended`) + assigned radiologist. |
+> | `ReportTemplate` | Versioned, so a signed report always points to the exact template it was written from. |
+> | `Report` / `ReportVersion` | Versions are **append-only**: signing locks a version and stores its hash. An amendment creates a new version with a reason; nothing is ever updated in place. |
+> | `ReportPDF` | Generated from a specific version, stored with its hash. |
+> | `ShareLink` | Random token stored only as a hash, with expiry, revocation and access count. I'd also ask for date of birth or a one-time code before showing the report, because a bare link sent by SMS or email can leak. |
+> | `AuditEvent` | Who viewed or changed what, and when. You'll need this for patient health data regardless. |
+> 
+> The order-assignment and audit records are also where your worklist's status history comes from.
+> 
+> ## Proposed scaffolding scope
+> 
+> Django apps: `accounts` (roles: front desk, staff, radiologist, admin), `patients`, `orders`, `reporting`, `sharing`, `audit`. On top of those, I'd add:
+> - server-rendered pages for each of your six steps
+> - PDF generation with WeasyPrint, run by the worker
+> - local file storage behind Django's storage interface, so it can switch to S3 later
+> - seed data and a Docker Compose setup with Postgres
+> - tests for the parts that must not break: the status state machine and the rule that signed versions never change
+> 
+> No payments, no image storage, no hospital-system integrations, as you said. I'd still name things in a way that maps onto the healthcare data standards (HL7 FHIR's `ServiceRequest` and `DiagnosticReport`) so integrating later is easier.
+> 
+> What was the rest of your message after "Don"? Once I have it, should I start building the scaffolding in this folder?
+
+## You
+
+> Let's setup redis and celery too, I want to test at scale, and would prefer to have it from day 1.
+> 
+> Yes, RBAC will be controlled in business logic by user type and role. We will have user role gating for actions, and data visibility gating by user ID and order ID. 
+> 
+> Great, lets start with django templates then. Is this commonly used in production? Can you name other customer facing apps that run django templates frontend? How will we mitigate risks coming from exposing the backend domain/server url to end users?
+> 
+> Would we not start with DRF? I want this to be RESTful and extensible immediately, dont want refactors for integration.
+> 
+> Patients require a secure link to view reports. We can start with a magic link or password secured PDFs, but we may want to allow simple OTP auth for them later. But fair point, let's save them separately since there is no benefit from keeping them with staff and radiologists
+> 
+> Procedure can simply be a column on the order right? Or do you mean a lookup table for metadata about the procedure, for eg: Check for patient pregnancy before ordering an X-Ray?
+> 
+> Report and template is a good point, since we want audit history for them as well. We will also want some sort of archiving mechanism for reports, X days after generation, we dont need to store them immediately. We'll worry about that when we start building file store later. Also ignore PDF for now, we will just render a view for now.
+> 
+> Can't shareLink be stored on the order itself? It shouldn't slow down look up time on order. Consideration here is that GET orders is far more frequent than GET shareLink (typically once per patient/order). So we can leave this in its own table. 
+> 
+> Draw out the models, views and APIs in a mermaid diagram along with users and common actions. Start building the django app, use django recommended flows like django startapp, so its a recognisable template/file structure. Dont add any auth to start, just the basic data models, CRUD operations via REST APIs, and the functionality. Don't worry about data, styling and content, build boilerplate with the flow first. I will setup postgres, leave all configs as env vars in settings.
+
+## Claude
+
+> Models and order services are written. I'm now writing reporting (versioning and signing), sharing, and the API views.
+> 
+> My admin-file generator was buggy: it broke the import line for multi-model apps. I'm fixing it.
+> 
+> The scaffold is built in `/Users/arjun/Documents/C5`, and the 4 end-to-end tests pass. I ran them on SQLite only. I haven't run it against Postgres (not installed here) or Redis, and I didn't start a Celery worker. [README.md](README.md) has run steps and three Mermaid diagrams: components and actions, order status flow, and the data model.
+> 
+> ## Your questions
+> 
+> **Is Django templates common in production?** Yes, but I can't confirm which big customer-facing apps use it today, so I won't name specific ones. Instagram, Pinterest, Mozilla and Disqus are well known Django users, but I don't know how much of their pages are Django templates now. Here it only renders two pages: the staff report view and the patient link page. Everything else goes through the API.
+> 
+> **Risks from exposing the backend URL:**
+> - **Separate domains:** put staff and the API on an internal or VPN-only host. The public host serves only `/r/<token>/`.
+> - **Edge protection:** put a CDN or WAF in front with rate limiting.
+> - **Config:** keep `DEBUG` off, set `ALLOWED_HOSTS`, and use secure cookies. The settings already default to this when `DJANGO_DEBUG` is unset.
+> - **Patient links:** a bad, expired or revoked token all return the same 404. The page sends `no-store`, `no-referrer` and `noindex` headers.
+> - **Token storage:** only a hash of the token is stored.
+> 
+> **Start with DRF?** Yes, done. All CRUD and actions are REST under `/api/v1/`, with OpenAPI docs at `/api/docs/`.
+> 
+> **Procedure as a column or a lookup table?** I made it a lookup table, with a foreign key from the order. It holds modality, `requires_pregnancy_check`, `requires_contrast` and the default template. The pregnancy rule is already enforced: ordering a flagged procedure for a female patient without a recorded pregnancy status is rejected.
+> 
+> **Share link on the order?** I kept it in its own table, as you proposed.
+> 
+> ## What's built
+> 
+> - **Apps:** `accounts`, `patients`, `catalog` (procedures and templates), `orders`, `reporting`, `sharing`, `audit`. All were made with `startapp`, and settings come from env vars (see `.env.example`).
+> - **Business logic:** it lives in each app's `services.py`, not in the views. Every change is one transaction with an audit event.
+> - **Worklist:** `GET /orders/` filters by status, assignee, modality, priority and date, and searches by accession number, MRN or patient name. It pages by cursor instead of page numbers.
+> - **Reports:**
+>   - Versions are append-only. A signed version is frozen and stores a hash of its content.
+>   - An amendment creates a new version with a required reason.
+>   - Template versions are immutable too, so a report always points at the template version it was written from.
+> - **Archiving:** a Celery beat task marks reports `archived_at` after a set number of days. It doesn't move any files yet.
+> - **Redis and Celery:** Redis is the cache and the Celery broker. There's a worker and beat setup, and a `docker-compose.yml` that runs Redis only.
+> 
+> ## Decisions to check
+> 
+> - **Custom user model:** I added `accounts.User` with a `role` field even though you said no auth. It can't be swapped after migrations exist, and no login is wired up.
+> - **Stand-in for the logged-in user:** until auth exists, the acting user comes from an `X-Actor-Id` header. It's in one function, `get_actor`. Role and ownership rules are stubs in `accounts/policies.py` that currently allow everything, and the services already call them.
+> - **Drafts:** drafts are editable and only signed versions are frozen. If you want every draft save kept as its own version, say so.
+> - **Status history:** it comes from the audit events, so there's no separate history table.
+> - **Search:** it matches exact accession number and MRN, and name prefixes only. Trigram search can come later.
+> - **Signed-version protection:** it's enforced in Python code only, not by the database. Bulk `.update()` calls would bypass it, so add a Postgres trigger if you need a hard guarantee.
+> 
+> To run it, set your Postgres credentials in `.env`, then follow the steps in the README.
+
+## You
+
+> Not yet
+
+## Claude
+
+> Okay, I'll leave auth and RBAC alone. Nothing else is pending, and the scaffold stays as it is in `/Users/arjun/Documents/C5`.
+> 
+> When you've set up Postgres, follow the run steps in [README.md](README.md). If anything fails on the first `migrate`, send me the error. The tests only ran on SQLite, so that's where a Postgres-specific problem would show up first.
+
+## You
+
+> Do we need docker? Can I serve django gunicorn straight from my laptop for now?
+
+## Claude
+
+> No, Docker isn't needed. The only thing in `docker-compose.yml` is Redis, and you already have `redis-server` installed through Homebrew. Gunicorn on your laptop is fine too.
+> 
+> Start Redis directly, with no compose file:
+> 
+> ```bash
+> redis-server --daemonize yes
+> ```
+> 
+> Gunicorn isn't in `requirements.txt` yet, so install it first:
+> 
+> ```bash
+> .venv/bin/pip install gunicorn && .venv/bin/pip freeze | grep -i '^gunicorn==' >> requirements.txt
+> ```
+> 
+> Then serve the app:
+> 
+> ```bash
+> .venv/bin/gunicorn config.wsgi:application --workers 4 --bind 127.0.0.1:8000
+> ```
+> 
+> The Celery worker and beat run as separate processes, as in the README. Gunicorn doesn't change that.
+> 
+> - **No static files:** gunicorn doesn't serve them, unlike `runserver`. The API and the HTML report pages work. The `/admin/` and `/api/docs/` pages will load without styling or Swagger assets. If you want those to look right, I can add WhiteNoise, which is two lines of settings. Otherwise use `runserver` while developing.
+> - **Env vars:** gunicorn reads the same env vars as everything else, so load your `.env` in that shell first. If you leave `DJANGO_DEBUG` unset, secure cookies are on, and the admin login won't work over plain `http://localhost`. Set `DJANGO_DEBUG=1` or `DJANGO_SECURE_COOKIES=0` for local use.
+> - **Database connections:** `--workers 4` with the default pool of up to 20 connections per worker can reach 80 Postgres connections. That's fine for Postgres's default limit of 100, but lower `DB_POOL_MAX_SIZE` if you raise the worker count.
+
+## You
+
+> Ok, add whitenoise. 
+> 
+> I will use runserver for local testing, but want to serve on gunicorn and demo publicly as well. 
+> 
+> Let's start with local testing, I will set DB variable of my local postgres instance, and the redis url, celery broker etc. Is there anything else I should do? 
+> 
+> Give me the commands for celery workers and main worker with threads, keep it light for now, capable of handling 100 active users
+
+## Claude
+
+> WhiteNoise is added. I changed `config/settings.py` and `requirements.txt` and ran `collectstatic` (157 files into `staticfiles/`, which is gitignored). The tests still pass on SQLite. Gunicorn is now in `requirements.txt` too.
+> 
+> ## Before your first run
+> 
+> 1. **Create the database.** The app doesn't create it for you:
+>    ```bash
+>    createdb radiology
+>    ```
+> 2. **Set your env vars.** Copy `.env.example` to `.env` and fill in your Postgres credentials, Redis URL and Celery broker. Then load it into each terminal you use:
+>    ```bash
+>    set -a && . ./.env && set +a
+>    ```
+> 3. **Use dev-friendly settings.** Put `DJANGO_DEBUG=1` in `.env` so the admin login works over plain http.
+> 4. **Make a login for the admin, if you want one:** `python manage.py createsuperuser`. The API doesn't need it. You do need radiologist users to assign orders, and you can make them in `/admin/`. Set their role to `radiologist`.
+> 5. **Pass an actor.** Until auth exists, send `X-Actor-Id: <user id>` on requests that act as someone. Signing a report and creating an order are examples.
+> 6. **Re-run `collectstatic`** whenever you upgrade Django or DRF. The manifest storage serves static files from `staticfiles/`.
+> 
+> ## Commands
+> 
+> Run each in its own terminal, with the env loaded:
+> 
+> ```bash
+> .venv/bin/python manage.py migrate
+> .venv/bin/python manage.py runserver
+> ```
+> 
+> For the public demo, use gunicorn (threaded, sized for about 100 active users):
+> 
+> ```bash
+> .venv/bin/gunicorn config.wsgi:application --workers 3 --threads 4 --worker-class gthread --bind 0.0.0.0:8000 --timeout 30 --access-logfile -
+> ```
+> 
+> That gives 12 concurrent requests, which is plenty for 100 mostly idle users. Each worker's pool can open up to 20 Postgres connections, so set `DB_POOL_MAX_SIZE=10` to keep the total at or below 30.
+> 
+> Celery worker, kept light:
+> 
+> ```bash
+> .venv/bin/celery -A config worker -l info --pool=threads --concurrency=4
+> ```
+> 
+> Celery beat, which runs the archive sweep hourly. Run exactly one:
+> 
+> ```bash
+> .venv/bin/celery -A config beat -l info
+> ```
+> 
+> ## For the public demo
+> 
+> - **Don't expose DEBUG:** `DJANGO_DEBUG=0`, and set `DJANGO_SECRET_KEY` to a real random value. Also set `DJANGO_ALLOWED_HOSTS` to your demo hostname.
+> - **HTTPS:** secure cookies are on when debug is off. If you tunnel through ngrok or Cloudflare, add the tunnel's `https://…` origin to `DJANGO_CSRF_TRUSTED_ORIGINS`. Set `PATIENT_PORTAL_BASE_URL` to the public URL so share links point at it.
+> - **No auth yet:** anyone who reaches the API can read patient data and create orders. Put the demo behind basic auth at the tunnel or proxy, or use only fake data. I'd do not expose it publicly as it stands.
+
+## You
+
+> Yes, build out simple auth (make it emai-OTP, but for now hardcode all OTPs to 9999 so nothing actually goes out).
+> Add RBAC restrictions to views.
+> 
+> Also, ensure there is a smooth UI flow. Landing/login page at root, and logical routes from there for each page/action
+
+## Claude
+
+> The only failure is a wrong expectation in my test. A radiologist who isn't assigned to the order correctly gets 403 on sign, not 404. I'm fixing the test, then updating the README.
+> 
+> BSD `sed` rejected my in-place edit, and the README step didn't run because it was chained after it. I'm redoing both with Python.
+> 
+> Email-OTP login, role-based restrictions and a login-to-report UI are built. All 13 tests pass on SQLite. I haven't run the app on Postgres or opened the pages in a browser, so check the pages by eye first.
+> 
+> ## To try it
+> 
+> ```bash
+> .venv/bin/python manage.py migrate
+> .venv/bin/python manage.py seed_demo
+> .venv/bin/python manage.py runserver
+> ```
+> 
+> `seed_demo` creates one user per role (`desk@`, `staff@`, `rad1@`, `rad2@` and `admin@example.test`), plus a CT brain template, two procedures and a patient. Open `/`, enter one of those emails, then enter `9999`.
+> 
+> If your Postgres already ran the old `accounts` migration, `migrate` applies a new `0002` migration. It makes `email` unique and adds the OTP table.
+> 
+> ## Auth
+> 
+> - **Login:** you enter an email at `/`, then a code at `/login/verify/`. Every code is `9999` and nothing is sent. This is controlled by `OTP_FIXED_CODE`.
+> - **Code rules:** codes expire after 10 minutes, work once, and lock after 5 wrong tries. The request step looks the same whether or not the email has an account.
+> - **Safety check:** Django warns on startup if the fixed code is on while `DEBUG` is off. To go live, implement `accounts/otp.py:deliver` and unset `OTP_FIXED_CODE`.
+> - **API login:** `/api/v1/auth/otp/request/`, `/verify/`, `/logout/` and `/me/`. API calls use the session cookie. I removed the `X-Actor-Id` stand-in.
+> 
+> ## Roles
+> 
+> | Role | Can do |
+> |---|---|
+> | Front desk | Register patients, create, edit and cancel orders, see all orders |
+> | Staff | See all orders, assign radiologists, cancel, create and revoke share links, read reports |
+> | Radiologist | See only orders assigned to them, and write, sign and amend reports on those |
+> | Admin | Everything above except writing reports, plus the audit log and `/admin/` |
+> 
+> - **Where it's enforced:** the same rules are checked in the services, the API and the web pages, and they live in `accounts/policies.py`.
+> - **Default-deny:** any API view without a `role_map` is admin-only.
+> - **Hidden orders:** an order you can't see returns 404. An order you can see but can't act on returns 403.
+> - **Admin writes no reports:** I made this call because signing is a clinical act, so admin and staff can read reports but not author them. Say if you want admins to be able to.
+> 
+> ## UI routes
+> 
+> - **Login:** `/` leads to `/login/verify/`, then `/orders/`.
+> - **Worklist:** `/orders/` has search, filters and paging. Radiologists see "My worklist" with only their assigned orders.
+> - **Orders:** `/orders/new/` (front desk and admin) and `/orders/<id>/`. The detail page shows history, assign, cancel and share links.
+> - **Reports:** `/orders/<id>/report/` has the editor, with save draft, sign, amend and a list of all versions. Each version has a read-only page.
+> - **Patients:** list, register, detail and edit pages for the three non-radiologist roles.
+> - **Patient link:** `/r/<token>/` needs no login. The new share link is shown once after you create it.
+> - **Navigation:** the nav bar and the buttons on each page change by role, and users without access to a page get a 403.
+> 
+> The README has the full routes and roles tables.
+> 
+> ## Things to know
+> 
+> - **Admin URL:** users who log in by OTP are also logged into `/admin/`, but only admins get access there. Procedures, templates and extra users are managed in `/admin/` for now.
+> - **Radiologist visibility:** radiologists can read patients tied to their assigned orders through the API. They have no patient pages in the UI.
+> - **Page reloads:** the page reload after login and after actions is plain server-rendered HTML. Nothing is HTMX or JavaScript yet.
+
+## You
+
+> Invalid or expired code.
+> 
+> Is it not 9999?
+
+## Claude
+
+> Yes, it should be 9999. I'll reproduce the login against a real database to see what could differ on your side.
+> 
+> Yes, the code is 9999, and login works for me on a fresh database with a seeded user. The most likely cause on your side is that the email you entered has no user in your database.
+> 
+> The app doesn't tell you when an email has no account, on purpose. It still moves you to the code screen, and any code then fails with "Invalid or expired code." My test showed this: `desk@example.test` signs in with 9999, and an unknown email gets exactly your error.
+> 
+> Check these in order:
+> 
+> 1. **Seed users exist.** On your Postgres, run these in a shell with your env loaded:
+>    ```bash
+>    .venv/bin/python manage.py migrate
+>    ```
+>    ```bash
+>    .venv/bin/python manage.py seed_demo
+>    ```
+>    Then sign in as `desk@example.test`, `staff@example.test`, `rad1@example.test` or `admin@example.test`. The `.test` domain matters.
+> 
+> 2. **Your own superuser.** A superuser made earlier with `createsuperuser` only works if its email field is filled in, because login is by email. You can check the users with:
+>    ```bash
+>    .venv/bin/python manage.py shell -c "from accounts.models import User; print(list(User.objects.values_list('email','role')))"
+>    ```
+> 
+> 3. **A stale code setting.** If your shell or `.env` has `OTP_FIXED_CODE` set to something else, or to an empty value, codes are random and unsent. Check with:
+>    ```bash
+>    env | grep OTP
+>    ```
+>    An empty value or any other number would explain it. Unset it or set `OTP_FIXED_CODE=9999`, then restart `runserver`.
+> 
+> 4. **Wrong order.** Go through "Send code" at `/` first. If you open `/login/verify/` directly, the app sends you back to `/`.
+> 
+> Tell me which of these it was, or the output of the shell command in step 2, if it still fails.
+
+## You
+
+> Great, logins work. There are no procedure options here, give me a seed command to seed procedures in db. 
+> 
+> Also do a pass with /impeccable to optimise the screens. Make it look premium and modern, and ensure standard UI practices are used in button placement for a smooth UX experience on each screen
+
+## Claude
+
+> That hang was my own stray `cat` line waiting on input, so the command files never got written. I'm rerunning the seed step without it.
+> 
+> The procedure seed command is working with 22 procedures and a default template per modality. I'm downloading fonts and writing the stylesheet, then rewriting the screens.
+> 
+> The login screen is rendering with the new design. I'm now signing in as staff and checking the worklist, order detail and report pages.
+> 
+> The staff screens look right. Next I'm checking the radiologist's report editor and sign dialog, then the front-desk order form and the patient-facing page.
+> 
+> The procedure seed command is added, and every screen has a new look. The 14 tests pass, and I checked the pages in the browser on desktop and mobile with demo data. I only drove the staff and radiologist screens by hand, not the front-desk order form or the patients and order-detail pages for every role.
+> 
+> ## Procedures
+> 
+> ```bash
+> .venv/bin/python manage.py seed_procedures
+> ```
+> 
+> This creates 22 procedures across CT, MRI, X-ray, ultrasound, mammography and nuclear medicine. Each has the pregnancy-check and contrast flags and patient instructions. It also adds one default report template per modality (Technique, Comparison, Findings, Impression). It's safe to re-run.
+> 
+> ## Design pass
+> 
+> Plain Django templates, no build step. Styles are in `web/static/web/app.css` (served by WhiteNoise), with self-hosted Geist fonts and a small `app.js`.
+> 
+> - **Style:** a calm, clinical look with one blue accent. Status is shown by colour, a dot and the word, so colour isn't the only signal. There's a dark mode that follows the system setting. I picked Geist as a workhorse UI font; the design checker's only finding was that Geist is a common choice.
+> - **Shell:** a dark sidebar with role-based nav and the user chip. On mobile it collapses to a top bar.
+> - **Button placement:**
+>   - The one primary action sits top-right of each page header: "New order" on the worklist, "Register patient" on the patients list, and "Open report" or "Write report" on an order.
+>   - Forms end in a right-aligned bar with a quiet Cancel to the left of the filled primary button.
+>   - The report editor has a bar fixed to the bottom of the page: Back, Save draft, then Sign report.
+>   - Destructive actions are kept apart. "Cancel this order" is a collapsed red section at the bottom, and Revoke is a small ghost button.
+> - **Screens:**
+>   - **Login:** split layout, with a large spaced-out code field on the verify screen.
+>   - **Worklist:** status tabs, a search box, filters that apply on change, priority tags, and an empty state.
+>   - **Order detail:** details with inline assign, a report panel, patient access with a one-time copyable link, and a readable activity timeline.
+>   - **Report:** an editor, a confirmation dialog before signing, a version list, and an amend panel.
+>   - **Other pages:** patient pages, a clean printable page for patients, and styled 403, 404 and 500 pages.
+> 
+> ## Things to know
+> 
+> - **No full redesign process:** the design skill has a long direction-picking and review flow for brand-new looks. I treated this as a polish pass instead, since the app had no real visual identity to replace. The project has no `PRODUCT.md` or `DESIGN.md`, which the skill uses to record design decisions.
+> - **Sign dialog and JavaScript:** the dialog needs JavaScript. Without it, the button signs directly.
+> - **Worklist on narrow screens:** the worklist table scrolls sideways on phones.
+> - **Browser check:** the custom 404 page shows in production mode only. With `DJANGO_DEBUG=1` you get Django's debug page. A test covers the custom page.
+> - **Gunicorn:** run `python manage.py collectstatic` before serving with gunicorn. I just ran it.
+> 
+> Impeccable found setup issues in your project. Run `/impeccable doctor` to see them. Fixing them lets Impeccable catch design problems as you build.
+
+## You
+
+> Add in a few templates as well that we can seed for the radiologist report, with placeholders for actual readings. Also, insert a mock scan on the radiologists report page to simulate a real flow. It can be static and always the same image for now
+
+## Claude
+
+> I'll add the templates with `[___]` placeholders, then the mock scan viewer on the report page.
+> 
+> The failure is a clash in my test setup, not an app bug. The test helper creates a `ct-brain` template that the seed also creates, so I'm reordering the test.
+> 
+> I've added 11 starter report templates with `[___]` placeholders, and the report page now shows a mock scan next to the editor. All 16 tests pass. I checked the page in a browser, but I didn't see the final text on the viewer's bottom bar. That shortened text only got tests.
+> 
+> ## Templates
+> 
+> ```bash
+> .venv/bin/python manage.py seed_templates
+> ```
+> 
+> `seed_procedures` now runs this too, so one command does both. The 11 templates are:
+> - CT brain, chest, and abdomen/pelvis
+> - MRI brain, spine, and joint (knee/shoulder)
+> - X-ray chest and general
+> - Ultrasound abdomen and general
+> - Mammogram screening
+> 
+> Each uses Technique, Comparison, Findings and Impression. Findings is broken into labelled lines, for example `Brain parenchyma: [___]`. Every procedure is linked to its template, so the editor opens prefilled.
+> 
+> - **Re-running:** it's safe. If a template's text has changed, the seed adds a new version instead of editing the old one. Reports already written keep the version they started from.
+> - **Sign guard (new behaviour):** a report can't be signed while any `[___` is left. The error names the sections still open, in the UI and the API. Tell me if you'd rather it only warn.
+> 
+> ## Mock scan
+> 
+> Every order's report page shows the same simulated axial CT slice. It's a generated SVG at `web/static/web/mock-scan.svg`, since I can't produce real images here.
+> 
+> - **Layout:** the viewer sits left, with the report editor on the right. It stays in view as you scroll the editor, and stacks above the report on narrow screens.
+> - **Overlay:** it has the dark reading-room look, with patient, MRN, DOB, procedure, accession and date overlaid.
+> - **Labelling:** it's marked "SIMULATED IMAGE, NOT A REAL SCAN" so no one mistakes it for a patient's scan.
+> - **Images and modalities:** it appears for every modality, as you asked. It's static, with no zoom or scrolling through slices.
+> 
+> Staff and admins see the viewer too when they open a report.
+
+## You
+
+> This is good, redo the patient page, they need not see any of the details, make a fully patient oriented login for them, if there are no orders, say so. If the report is pending, say processing and an ETA, and once ready show report ready. Use nice modern GUI that is mweb friendly as well
+
+## Claude
+
+> Tests pass (25). I'm now checking the patient pages in a browser on a phone-sized screen and on desktop.
+> 
+> The patient side is now a separate portal at `/patient/`, and all 25 tests pass. I checked the login, exam list and both status pages on a phone-sized screen. I did not check it at desktop width. I also did not look at the "No exams yet" screen in a browser, though a test covers it.
+> 
+> ## What patients see
+> 
+> - **Login:** they enter the email on their record, then a one-time code. The code is `9999` while `OTP_FIXED_CODE` is set, and nothing is emailed. An email that isn't on file gets the same response, so it can't be used to check who is a patient.
+> - **Your results:** a greeting by first name and one card per exam, newest first. Each card has the exam name, date, and a status chip.
+>   - No orders shows "No exams yet" with a short explanation.
+>   - **Processing** shows "Estimated ready Wed 16 Dec, 4 PM", or "Taking a little longer than usual" once the estimate has passed.
+>   - **Report ready** is green, and tapping it opens the report.
+> - **Exam page:** a large status card with a three-step progress bar (Booked, Being reviewed, Report ready). Once the report is ready, the report text sits below with a Print button.
+> - **Mobile:** it's designed for phones first, with large tap targets, full-width buttons and inputs that won't trigger iOS zoom. The `/r/<token>/` secure link uses the same exam page without a login, and the staff login page now links to the portal.
+> 
+> ## What patients never see
+> 
+> Patients don't see the accession number, MRN, date of birth, clinician, clinical indication or history. Drafts never show, and neither does an amendment in progress; the last signed version stays up. A test checks that none of these details appear on the portal pages or the secure-link page. Patients can only open their own exams, because anything else returns 404. Report views are recorded in the audit log.
+> 
+> ## Estimated ready time
+> 
+> It's the booking time, or the scan time if that is later, plus a turnaround time by priority, rounded up to the hour. The defaults are 1, 4 and 24 hours for stat, urgent and routine. Set them with `PORTAL_TURNAROUND_STAT_HOURS`, `PORTAL_TURNAROUND_URGENT_HOURS` and `PORTAL_TURNAROUND_ROUTINE_HOURS`. Times show in the server's time zone for now.
+> 
+> ## Decisions for you
+> 
+> - **Release rule:** a patient who logs in sees a report as soon as it's signed, without staff creating a share link first. Staff links still work, as a way in without logging in. That changes the earlier "staff share it" flow. If you want staff approval before release, I can require an active share link before a report shows.
+> - **Patients without an email:** they can't log in, so they would need a secure link. Several patients can share one email, which is how a family account would work. Patients sharing an email see the same exam list, with first names shown on each card.
+
+## You
+
+> Ok, in the current state, I want to run some scale testing. I want to run this over the public network to simulate real traffic. 
+> 
+> 1) Seed the DB with 1 million orders stored, and run worklist/order search, measure p95 to the frontend user
+> 2) Run a scale test with 100 concurrent users, of different roles, performing different actions including login, GETs, POSTs/PUTs etc. 
+> 
+> Create the seed data, test cases, and then give me a test command to run. The command should run the test, and append results to a CSV as well as save complete output logs on each run to a directory. It must also print the outcome in terminal. 
+> 
+> Can we use k6 for this or do you recommend a different tool?
+
+## Claude
+
+> I'll start by checking what's installed and reading the models, worklist query and auth endpoints the load test has to hit.
+> 
+> Status: I've read the code and now I'm writing the 1M-order seeder, the k6 scripts and the runner.
+> 
+> Quick check of the HTTP contract the k6 scripts rely on, since k6 isn't installed here. I'm replaying the same login and API calls with Django's client and CSRF enforcement on.
+> 
+> The contract checks pass, but they exposed a seeding bug: statuses and assignees were correlated, so only about 6 of the 50 radiologists got any pending work. I'm decorrelating them.
+> 
+> k6 is a good fit here, and I've built the seed data, the two test cases and the run command. I haven't run any of it against k6 or Postgres, because neither is installed on this machine. What I did check, on SQLite:
+> 
+> - **Seeder:** it ran and produced the intended mix of statuses, priorities and dates.
+> - **HTTP flow:** I replayed it for all four roles with CSRF enforcement on, and every call returned the expected status.
+> - **k6 scripts:** only a syntax check.
+> 
+> ## Why k6
+> 
+> k6 is a good fit for this, so I'd stick with it.
+> 
+> - It runs JavaScript scripts, handles cookies and CSRF per user, and gives per-endpoint p95 plus pass/fail thresholds.
+> - It uses far less memory per user than Locust, and it runs from a laptop or a cloud machine.
+> - Locust (Python) would also work. Its advantage is sharing code with the Django app, which this test doesn't need.
+> 
+> ## What I built
+> 
+> - **Seed command:** `python manage.py seed_loadtest` creates 1,000,000 orders and 300,000 patients, plus 100 load-test users (50 radiologists, 25 front desk, 20 staff, 5 admin).
+>   - It only adds rows tagged `LT-`, `LTP-` or `@loadtest.test`. `--reset` removes just those, and re-running tops up instead of duplicating.
+>   - Orders are 87% signed, with a live queue of ordered, assigned and reporting work, spread over 3 years and across all radiologists.
+>   - On a 50,000-order SQLite seed, throughput was about 25,000 rows per second. A real 1M seed on Postgres should take a few minutes.
+> - **Test 1, [search.js](loadtest/search.js):** 20 users on the real browser pages (default worklist, status and priority filters, deep paging, and search by accession, MRN and name), plus the matching API calls.
+> - **Test 2, [mixed.js](loadtest/mixed.js):** 100 users, each in one role:
+>   - Radiologists open their queue, then save a draft and sign it.
+>   - Front desk searches patients, creates patients and orders, and edits orders.
+>   - Staff assigns orders, through both the pages and the API.
+>   - Admin reads the audit log and lists.
+>   - About 5% of iterations log out and back in.
+> - **Run command:** [loadtest/run.sh](loadtest/run.sh).
+>   - It prints a per-endpoint table with p50, p90, p95, p99, error rate and PASS/FAIL, followed by a final `RESULT: PASS` or `RESULT: FAIL` line.
+>   - It saves the full log and summary files to `loadtest/results/logs/<run_id>/`.
+>   - It appends rows to `loadtest/results/results.csv`: one per endpoint plus one overall row per run.
+>   - The exit code is 99 if any p95 limit is missed.
+> 
+> ```bash
+> brew install k6
+> python manage.py seed_loadtest
+> BASE_URL=https://your.public.host ./loadtest/run.sh search
+> BASE_URL=https://your.public.host ./loadtest/run.sh mixed
+> ```
+> 
+> The README has the gunicorn command and the settings knobs.
+> 
+> ## Before you run it
+> 
+> - **Use https for the public URL.** With DEBUG off the session cookie is Secure, so over plain http nobody can log in. Use a tunnel with TLS. Also set `DJANGO_ALLOWED_HOSTS` and `DJANGO_CSRF_TRUSTED_ORIGINS` to your host.
+> - **Run k6 from a different machine than the server.** The timings include the network path, so same-machine numbers will look better than a real user's.
+> - **Expect the search test to fail at first.** The accession, MRN and name searches use case-insensitive matches that a normal index can't serve, so at 1M rows they will probably scan the table. I couldn't confirm that on Postgres. I'd run the baseline first, then fix whatever it shows (likely `UPPER()` indexes or `pg_trgm`) and rerun.
+> - **Seeded orders have no reports.** Read and write timings are still valid. Radiologists sign the orders they draft during the test, and the seed doesn't include signed report text.
+> 
+> ## Decision for you
+> 
+> I haven't installed k6 because it's a download from outside the project. With it installed I can run the scripts at small scale against the local SQLite seed and fix any k6-specific problems before you point them at the public host. Say if you want that.
+
+## You
+
+> Ok, run this, i've installed homebrew. Start the server, tell me which port so I can parallelly login while the tests are running. Run the test and save results as you described
+
+## Claude
+
+> k6, Postgres.app and Redis are all running, so I'll use them. I'm checking that migrations are applied and port 8000 is free, then seeding.
+> 
+> The database already holds 1,000,001 orders, so it looks seeded. I'm checking that it matches what I expect.
+> 
+> The data is already in place: 1,000,000 load-test orders, 300,000 patients and 100 users, with fresh planner statistics. I'm skipping the seed and starting the server.
+> 
+> The server is up on port 8000. Starting the search test now with the defaults (20 virtual users for about 4 minutes).
+> 
+> The test run finished and wrote its logs and CSV, but the request-count column is wrong and the API endpoints show 16–30% errors. I'm checking the server logs for the cause.
+> 
+> The first run's numbers are invalid because k6 clears cookies each iteration, so the logged-in session was lost and fast redirects skewed the medians. I'm turning off the cookie reset and fixing the request-count column next.
+> 
+> I'm discarding the invalid first run's log and CSV rows, then rerunning the search test.
+> 
+> The search results are valid now: 0% errors and real latencies. I'll run the 100-user mixed test next.
+> 
+> Both tests ran against Postgres with the 1M orders. The 100-user mixed test passed every endpoint except accession search, and the search test failed because of the same slow searches.
+> 
+> ## Server
+> 
+> It's running on **http://localhost:8000** under gunicorn (4 workers × 4 threads). I turned DEBUG off, and set `DJANGO_SECURE_COOKIES=0` so the login cookie works over plain http. You can log in now with any email below, using code `9999`:
+> 
+> - `desk@example.test`
+> - `staff@example.test`
+> - `rad1@example.test`
+> - `lt-rad-01@loadtest.test`
+> 
+> I did not set up a public tunnel, because neither `cloudflared` nor `ngrok` is installed. Everything ran locally. To stop the server, run `kill 4401`.
+> 
+> ## Results
+> 
+> k6 ran on the same laptop as the server, so the two compete for CPU, and there's no real network path in these numbers.
+> 
+> **Test 2: 100 users, mixed roles (6.7 minutes, 27,607 requests, 0.05% errors)**
+> - Almost everything passed with p95 under 30 ms. That covers worklists, order and report pages, creating orders and patients, assigning, saving drafts, signing, and logins.
+> - The `p95` for `api_patients_search` was 123 ms.
+> - Occasional slow requests of about 2.5 s showed up on many endpoints during the ramp-up; I didn't investigate them.
+> - The only failure was order search by accession from the UI, with p95 **3,986 ms** against a 1,000 ms limit.
+> 
+> **Test 1: worklist and search (20 users, 1M orders)**
+> - Searching by accession number or MRN took **p95 about 7.2–7.3 s**. Searching by name took about 3.4 s.
+> - Plain worklist pages are fast on their own (p50 about 12 ms). While searches were running at the same time, their p95 rose to 2.5–2.9 s because the slow searches tie up the workers.
+> - Every endpoint in this test failed its limit, even though 0% of requests errored.
+> 
+> **Cause (not measured on Postgres):** the searches use case-insensitive matching (`iexact` and `istartswith`) that a normal index can't serve. At 1M rows each one scans the table. Fixing this means adding upper-case function indexes, and possibly `pg_trgm` for name prefixes.
+> 
+> ## Files
+> 
+> - `loadtest/results/results.csv`: one row per endpoint per run, plus an overall row. It holds only the two valid runs.
+> - `loadtest/results/logs/<run_id>/`: the full `k6.log`, `summary.json`, `summary.txt` and `meta.txt` for each run.
+> - Server logs are `server-access.log` and `server-error.log` in the same results folder.
+> 
+> **Corrections to my earlier work:**
+> - My first search run was invalid. k6 was clearing cookies every iteration, so most requests went out logged out. I fixed the scripts, deleted that run's logs and CSV rows, and reran.
+> - The earlier request-count column also showed 0; that is fixed.
+> 
+> **Side effect on the data:** the test left some changes in your database. It created orders and patients, assigned orders, and signed some drafts, so the seed mix is slightly shifted. `seed_loadtest --reset` clears the tagged data.
+
+## You
+
+> That's fine. Now let's look at indexing strategy. What is the orders table currently indexed on?
+> 
+> Is indexing the only scope for improvement of p95?
+
+## Claude
+
+> ## What the orders table is indexed on
+> 
+> These are the 10 indexes on `orders_order` today (table 147 MB, indexes 265 MB):
+> 
+> | Index | Columns | Size | Used by the tests? |
+> |---|---|---|---|
+> | `orders_order_pkey` | `id` | 21 MB | **Yes**: the worklist sorts by `id` descending |
+> | `order_worklist_idx` | `status, assigned_to_id, created_at DESC` | 70 MB | **No**: the pages sort by `id`, not `created_at` |
+> | `orders_orde_created_…_idx` | `created_at DESC` | 39 MB | Barely: only the API's ordering matches it |
+> | `orders_orde_patient_…_idx` | `patient_id, created_at DESC` | 37 MB | Not for search |
+> | `…accession_number_key` | `accession_number` (unique) | 30 MB | **No**: `iexact` compiles to `UPPER(col) =`, which can't use it |
+> | `…accession_number_…_like` | `accession_number varchar_pattern_ops` | 30 MB | No, for the same reason |
+> | `…patient_id_…` | `patient_id` | 18 MB | Redundant: the composite above already covers it |
+> | `assigned_to_id`, `created_by_id`, `procedure_id` | one column each | about 6 MB each | Foreign-key defaults |
+> 
+> On `patients_patient`, the indexes are `(last_name, first_name)`, `mrn` (unique) and `mrn varchar_pattern_ops`. Search uses `UPPER()` on those columns too, so none of them are used for search either.
+> 
+> `pg_trgm` isn't installed.
+> 
+> ## Why the searches are slow
+> 
+> EXPLAIN shows the problem is how the search is written, not a missing index.
+> 
+> - **Default worklist:** 176 buffer reads for the whole query, so it's about as cheap as it gets.
+> - **Accession search:** about 4 million buffer reads and 1 million patient lookups, one per order. The search condition ORs a column on `orders` with columns on `patients`. An OR across two tables can't use an index on either one, so Postgres walks orders newest-first and checks each patient until it finds a match.
+> - **Name search:** `Smi` is fast because it's a common prefix and matches within the first couple of thousand rows. A rare name would hit the same full walk as the accession search.
+> 
+> A function index on `UPPER(accession_number)` alone would not fix this. The query shape has to change.
+> 
+> ## Is indexing the only way to improve p95?
+> 
+> No. In rough order of payoff for what we measured:
+> 
+> 1. **Rewrite the search.**
+>    - Treat the term by its shape. Accession-like terms do one exact lookup. MRNs find the patient first, then their orders through the `patient_id` index. Names find patients by an indexed prefix, then fetch orders with `patient_id IN (...)`.
+>    - Store accession and MRN uppercase so plain equality works, and index lowercased names (or use `pg_trgm`) for prefix search.
+>    - This should take the 4–7 s searches to a few milliseconds.
+> 2. **Fix the index set.**
+>    - Most orders are signed history, so a small partial index on open orders would serve the live worklist (`status IN (ordered, assigned, reporting, amending)` ordered by `id`, with the assignee).
+>    - Drop the unused and redundant indexes. That removes roughly 100 MB of write overhead.
+> 3. **Protect the workers.** The worklist pages were fast alone but slow when searches ran at the same time, because slow searches held all 16 threads. A `statement_timeout`, a limit on concurrent searches, or a separate worker pool for search keeps one slow query from slowing everything else.
+> 4. **Reduce per-request overhead.**
+>    - Sessions are read from the database on every request, so moving them to Redis would help.
+>    - The 2.5 s spikes during ramp-up are likely cold workers or connections, so pool warm-up and worker settings are worth a look.
+>    - Postgres is on defaults (`shared_buffers` 128 MB, `work_mem` 4 MB), which should be tuned for real deployment.
+>    - A real network, TLS and a CDN for static files will change the numbers.
+> 5. **Data scope.** For a 3-year table, either partition by date or keep archived orders out of the default search.
+> 
+> My recommendation is items 1 to 3 first. They address what the tests showed. Item 4 is worth trying only after rerunning, since the ramp-up spikes may remain.
+
+## You
+
+> Ok, definitely rewrite the search, and fix all human search terms like patient name to uppercase. Also remove unnecessary indexes. Will statement timeout actually help? If a query was taking too long and we time it out, that increases failures. I feel it may be better to limit the serachable records to active records first, and move sessions to redis.
+
+## Claude
+
+> Agreed on all three. I'll implement it.
+> 
+> On your statement-timeout question: you're right, it doesn't speed anything up. It turns a slow success into a fast failure for that user, and it only protects other users from being slowed down. Once the search is rewritten and limited to active records it shouldn't be needed, so I'm skipping it for now.
+> 
+> I'm reading the files I need to change first.
+> 
+> Now the model changes: uppercase normalisation and the new index set.
+> 
+> The only failure is a bug from my change: fetching a single order used the active-only filter, so completed orders returned 404. I'm limiting the active scope to list and search and fixing that.
+> 
+> Tests pass (30). Now I'll stop the server I started, migrate the 1M-row Postgres database, and check the new query plans.
+> 
+> The migration finished in 6 seconds, cutting `orders_order` from 10 indexes (265 MB) to 6 (120 MB) and uppercasing all patient names. Next I'll drop the leftover `mrn_like` index on patients and clean up the bloat the update left behind.
+> 
+> Now the query plans, using the same search shapes the tests use.
+> 
+> Search timings dropped from several seconds to under 10 ms on the 1M rows. I'm now updating the k6 scripts for both search paths and restarting the server.
+> 
+> The search test now passes every endpoint, with overall p95 at 29 ms (it was 5.9 s). Redis now holds 21 session keys, so sessions are being served from Redis. Next is the 100-user mixed run.
+> 
+> The search rewrite, active-first scope, uppercase names, index cleanup and Redis sessions are in, and both load tests now pass every endpoint. The 30 tests pass on SQLite. The load tests ran locally against Postgres with the 1M rows.
+> 
+> ## Results, before and after
+> 
+> | | Before | After |
+> |---|---|---|
+> | Search test, p95 overall | 5,899 ms | **29 ms** |
+> | Accession search (UI) | about 7.2 s | **18 ms** |
+> | MRN search (UI) | about 7.3 s | **18 ms** |
+> | Name search (UI) | about 3.4 s | **33 ms** |
+> | Default worklist (UI) | about 2.9 s | **20 ms** |
+> | Mixed test, 100 users, p95 overall | 70 ms | **13 ms** |
+> | Mixed test, slowest single request | about 2.5 s | **57 ms** |
+> | Orders indexes | 10 (265 MB) | **6 (120 MB)** |
+> 
+> The searches failed in the first run and pass now, and the 2.5 s spikes during the mixed test are gone. Both before and after rows are in `loadtest/results/results.csv`.
+> 
+> ## What changed
+> 
+> - **Search:** it now decides by the shape of the term.
+>   - A term with a digit is an accession number or MRN, matched exactly.
+>   - Letters are a name prefix: `SMI`, `SMITH JOHN` and `Smith, John` all work. A name term needs at least 2 letters.
+>   - The old query that ORed across the orders and patients tables is gone. On Postgres an accession search dropped from about 4 million buffer reads to 11.
+> - **Active first:** the worklist and `GET /api/v1/orders/` show only active orders (ordered, assigned, reporting, amending) by default.
+>   - Adding `status=` or `scope=all` widens it.
+>   - In the UI there's an "All history" tab. When a search finds nothing active, the page says so and links to search all history.
+>   - Fetching a single order by id still works for any status. My first version broke that, and a test caught it.
+> - **Uppercase:** patient names and MRNs are stored uppercase, and patient email is stored lowercase.
+>   - The migration converted all 300,000 patients.
+>   - New patients are normalised on save, and a duplicate MRN that differs only in case is rejected.
+>   - The patient portal still greets patients as "Alex", not "ALEX".
+>   - The staff UI now shows names in capitals.
+> - **Indexes removed:** the two worklist indexes nothing used, the created-date index, the single-column patient, assignee and creator indexes, and the unneeded pattern indexes behind the accession and MRN unique constraints. Added: a small index over active orders only (2 MB), `(assigned_to, -id)` and `(patient, -id)`, plus name and email indexes on patients.
+> - **Sessions in Redis:** I confirmed sessions land there. A Redis flush or restart signs everyone out, and the old database sessions were invalidated. Tests use an in-memory cache, so they don't need Redis.
+> 
+> ## Changes you might not expect
+> 
+> - **API list default:** `GET /api/v1/orders/` now returns only active orders unless you pass `status=` or `scope=all`.
+> - **API paging order:** API paging now orders by `id` instead of `created_at`. They rise together here, and it avoids needing another index.
+> - **Portal email lookup:** the patient portal looked up patients by email with a case-insensitive match, which would have been slow at 300k patients. It now uses an exact lowercase match with an index.
+> 
+> ## Things to know
+> 
+> - **Realistic data:** in the seed, 10% of orders are active. A real clinic has a much smaller active share, so the active index and the active-first default matter even more there.
+> - **Rare statuses:** cancelled and amended searches rely on the primary-key index, which is fine at today's 1–2% share. If one became rare in a very large history, it would need its own index.
+> - **Same-machine test:** k6 and the server share this laptop, so latencies are slightly pessimistic for CPU and optimistic for network.
+> - **Server:** it's still running on port 8000 on the new code. To stop it, run `kill $(cat /private/tmp/claude-501/s/240988394740/scratchpad/gunicorn.pid)`.
+> - **Timeouts:** I did not add a statement timeout, as agreed.
+
+## You
+
+> Next, there are a few things I havent added functionally that will increase complexity:
+> 
+> 1) Multi tenancy - Allow multiple imaging centers on the platform. Orders will now have an imaging center tagged. Patients can remain global, unless MRN is local to each center. That is a business call. For now keep it global.
+> 2) Is report generation async? What is the flow? We know the report data is in DB. Are PDFs cached? Are they generated with TTL, are they generated ad-hoc?
+> 
+> Dont make changes, just audit and let me know the change required, and expected performance degradation, and mitigation methods
+
+## Claude
+
+> I'm checking what exists for PDFs and async work, and where tenancy would touch the code, so the audit rests on the actual code.
+> 
+> The working tree already contains multi-tenancy code (a `centers` app and `center_id` checks), which I didn't write, so I'm checking where it came from before auditing.
+> 
+> I made no changes. Everything below comes from reading the code and read-only checks of the database. Where I give timings for new designs they are estimates, not measurements.
+> 
+> ## Check first
+> 
+> - **Multi-tenancy is already in the working tree.**
+>   - It has a `centers` app, a required `Order.center` column (backfilled to one default center, `MAIN`, by migrations 0004–0006), and a `User.centers` membership list.
+>   - Policy checks, order creation, worklist filters and the new `(center, -id)` indexes are all there, and the migrations are applied to the Postgres database.
+>   - I didn't write this, so it's probably from the forked session. I read the key paths but didn't run its tests.
+> - **The server on port 8000 is stale.** It's my gunicorn from the last run and still runs the pre-tenancy code, while the database now requires `center_id` on orders. Creating an order through it will fail until it's restarted.
+> 
+> ## 1. Multi-tenancy (patients global)
+> 
+> **Still missing**
+> 
+> | Gap | Change needed |
+> |---|---|
+> | **Cross-center patient exposure.** Front desk and staff at any center can search and open every patient, with name, DOB, MRN and phone, from every center. Their patient page does scope the order list correctly. | This follows from "patients are global" and is a real privacy exposure between centers. Options: show patients only if they have an order at your centers (the lookup costs more), or show a reduced "identity only" view for other centers' patients. Decide before onboarding a second center. |
+> | **MRN uniqueness is global.** | Fine for now, as you said. Center B can't register an MRN center A already issued. The later fix is `(issuer center, MRN)` as the unique key. |
+> | **Accession numbers collide.** They are `ACC-` plus 10 random hex characters, which is 40 bits. By my calculation that is about a 36% chance of at least one collision at 1M orders, and effectively certain at 10M. A collision is a 500 on order create. This is independent of tenancy but gets worse with it. | Use a database sequence, per center with a prefix, or at least retry on a conflict. |
+> | **Audit events carry no center.** They store only `order_id`. | Add a denormalised `center_id` so each center's audit view and retention can be filtered without a join. |
+> | **No per-center configuration.** Procedures and report templates are global, with no letterhead or branding. | Add this when you need it. It matters for the PDFs in part 2. |
+> | **No center-admin role.** Only a platform admin sees across centers. | Staff already acts as a manager inside their own centers. Add a center-admin role only if you need one. |
+> | **Load test data.** All 1M orders sit in `MAIN`. | Reseed across many centers with a skew (a few large, many small), and map k6 users to centers. |
+> 
+> **Expected performance cost**
+> 
+> | Case | Effect |
+> |---|---|
+> | User at one center | About none. The query becomes `center = X` on the new index. Expect an extra query of roughly 0.3 ms per request to load their center list, and one more on order create. |
+> | User at several centers (`center IN (…)`) | Postgres can't return newest-first across several index ranges. It falls back to walking by id and filtering. That is cheap when their centers hold a big share of the data, and slow when they hold a small share (for example 26 rows ÷ 0.2% share means about 13,000 rows scanned, in the tens of milliseconds). |
+> | Name search (patients are global) | A common prefix matches patients from every center, so the work scales with the whole platform, not the one center. My guess is 2–5x slower than today's 7 ms, still tens of milliseconds. |
+> | Radiologist patient list | This already does a join with `distinct`. It gets heavier with more data. It isn't a tenancy change, but watch it. |
+> | Writes | One more index to maintain. Negligible. |
+> 
+> **Mitigations**
+> 
+> - Run one query per center and merge the results in the app (or `UNION ALL`) for users with a few centers.
+> - Cache each user's center list in the Redis session.
+> - Partition `orders` by center later. Per-tenant retention, export and deletion get cheap, but unique keys must then include the center.
+> - Add per-center rate limits so one noisy center can't slow the rest.
+> 
+> ## 2. Report generation
+> 
+> - **There is no PDF generation at all.** We deferred it, so nothing exists to cache or expire.
+> - **Async:** no. A report is built from the database into HTML on every request. The staff report page, the version page, the patient portal and the `/r/<token>/` link all render synchronously. Nothing is cached except sessions, and the portal and link pages send `never_cache`.
+> - **Flow today:**
+>   1. Signing is one synchronous transaction.
+>   2. It saves the signed version with a content hash.
+>   3. It moves the order's status and writes the audit event.
+>   4. Nothing runs after commit.
+> - **Celery:** the only task is `archive_stale_reports`, and nothing schedules it. There's no beat schedule, so it never runs unless someone starts one.
+> 
+> **Recommended design, no work needed yet**
+> 
+> - Signed versions are immutable, so a PDF has a natural permanent cache key: version id plus content hash.
+> - **Generate once, at sign time, asynchronously.** Enqueue a Celery job after the transaction commits, on its own queue. The job:
+>   - renders the signed version, with that center's letterhead frozen into the file;
+>   - stores it in object storage under a center-prefixed key;
+>   - records status, key, checksum and time, and writes an audit event.
+> - **Serve through authorization, then a short-lived link.** Check the user, patient or share token first, then redirect to a presigned URL that expires in about a minute. Don't stream PDFs through gunicorn, since 16 threads fill up quickly.
+> - **TTL:** no expiry is needed for correctness because the content never changes.
+>   - Use storage lifecycle rules to move old PDFs to cold storage (matching `REPORT_ARCHIVE_AFTER_DAYS`).
+>   - If a file is purged, regenerate it on demand behind a Redis lock so only one worker builds it.
+> - **Amendments** make a new version and a new PDF. Old ones stay.
+> - **Drafts** never get a cached PDF. A preview, if wanted, is generated ad hoc and not stored.
+> - **Renderer:** WeasyPrint reuses the HTML templates and costs roughly 0.2–1 s of CPU per report. ReportLab is faster but needs separate layout code. Headless Chromium is the heaviest.
+> 
+> **Change list**
+> 
+> - A report-artifact table (version, status, key, checksum, time).
+> - A post-commit enqueue, a PDF worker queue with retries, and a "regenerate" admin action.
+> - A portal state for "preparing your report" with a refresh.
+> - Object storage, and per-center letterhead.
+> 
+> **Expected performance impact**
+> 
+> - **Sign request:** about 14 ms today. Generating the PDF inside the request would add 0.3–1 s and hold the order lock while it runs. Enqueueing instead keeps it at about 15–16 ms.
+> - **Patient wait:** the PDF button shows "preparing" for roughly 1–5 s after signing. Even one worker handles several thousand signs an hour.
+> - **Download:** a redirect plus a storage fetch, in the milliseconds.
+> 
+> **Mitigations**
+> 
+> - Separate worker pool so PDF load can't affect request latency, with a queue-depth alert.
+> - Fair queuing across centers.
+> - Idempotent jobs keyed by version and hash.
+> 
+> ## Other things I found
+> 
+> - **`dump.rdb`** is now in the project folder. Redis writes its snapshot there, and it contains session data. It isn't in `.gitignore`.
+> - **Archive job:** the stub `archive_stale_reports` job is unscheduled, as noted above.
+> 
+> ## Suggested order
+> 
+> Fix accession numbers and restart the server first, then the center-visibility decision and the audit center column, then the multi-center reseed and load test. Report storage and PDFs come after that.
+
+## You
+
+> Not now
+
+## Claude
+
+> Understood, nothing was changed and nothing is pending. The audit findings stay as listed above, and gunicorn on port 8000 is still running the pre-tenancy code. Restart it before you create orders there.
+
+## You
+
+> Kill all servers running
+
+## Claude
+
+> The only app server running is the gunicorn on port 8000, which I started. I'm stopping it through its master process.
+> 
+> Gunicorn is stopped and port 8000 is free. It was the only app server running.
+> 
+> I left Postgres (port 5432, Postgres.app) and Redis (port 6379) running. They're your databases, not app servers, and Redis is holding the sessions. Say if you want those stopped too. Postgres should be shut down from Postgres.app so it closes cleanly.
+
+## You
+
+> Extend README with a summary of baseline test figures, the changes made to improve speed, and the latest test numbers. Be concise
+
+## Claude
+
+> I added a "Performance summary" section to the end of [README.md](README.md). It has one table comparing the baseline, the run after the search rewrite, and the latest run (with multi-tenancy). Below the table is a short list of what made it faster.
+> 
+> The latest search-test p95 is 58 ms, and the latest mixed-test p95 is 15 ms. Name search is the only metric that got worse (33 ms to 83 ms after multi-tenancy), and it still passes its limit. The latest numbers come from the runs already in `results.csv`, and I did not rerun anything.
+> 
+> I couldn't fill in the slowest single request for the latest mixed run, so the table says "not recorded". The "~2,500" for the baseline is from that first run's table.

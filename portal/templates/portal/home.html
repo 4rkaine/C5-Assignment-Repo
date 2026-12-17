@@ -1,0 +1,28 @@
+{% extends "portal/base.html" %}{% load ui %}{% block title %}Your results{% endblock %}
+{% block bar_right %}<form method="post" action="{% url 'portal-logout' %}">{% csrf_token %}<button class="ghost sm">Sign out</button></form>{% endblock %}
+{% block main %}
+<h1 class="portal-title">{% if first_name and not multiple_people %}Hello, {{ first_name|title }}{% else %}Your results{% endif %}</h1>
+<p class="lede">{% if items %}Here are your imaging exams. We'll show your report here as soon as it's ready.{% endif %}</p>
+
+{% if items %}
+<ul class="exam-list">
+  {% for it in items %}
+  <li><a class="exam-card {{ it.p.state }}" href="{% url 'portal-exam' it.order.pk %}">
+    <span class="exam-main">
+      <span class="exam-name">{{ it.order.procedure.name }}</span>
+      <span class="exam-meta">{% if multiple_people %}{{ it.order.patient.first_name|title }} · {% endif %}{{ it.order.created_at|date:"j M Y" }} · {{ it.order.center.name }}</span>
+      {% if it.p.state == 'processing' %}<span class="exam-eta">{% if it.p.overdue %}Taking a little longer than usual{% else %}Estimated ready {{ it.p.eta|date:"D j M, g A" }}{% endif %}</span>{% endif %}
+    </span>
+    <span class="chip {{ it.p.state }}">{% if it.p.state == 'ready' %}Report ready{% elif it.p.state == 'cancelled' %}Cancelled{% else %}Processing{% endif %}</span>
+    <span class="go">{% icon "chevron" %}</span>
+  </a></li>
+  {% endfor %}
+</ul>
+{% else %}
+<section class="portal-card empty-state">
+  {% icon "file" %}
+  <h2>No exams yet</h2>
+  <p>You don't have any imaging exams with us at the moment. Once a scan is booked, it will appear here with its progress.</p>
+</section>
+{% endif %}
+{% endblock %}

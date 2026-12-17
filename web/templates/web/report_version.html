@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% load ui %}{% block title %}Version {{ version.number }}{% endblock %}
+{% block content %}
+<a class="crumb" href="{% url 'order-report' order.pk %}">{% icon "back" %}Report</a>
+<div class="page-head"><div class="titles"><h1>Version {{ version.number }}</h1>
+  <div class="sub"><span class="pill {{ version.status }}">{% if version.status == 'draft' %}Draft{% else %}Signed{% endif %}</span><span>{{ order.procedure.name }}</span><span class="acc">{{ order.accession_number }}</span></div></div></div>
+<article class="panel report-doc">
+  {% if version.amendment_reason %}<div class="msg info" style="margin-bottom:var(--s5)">{% icon "info" %}<span><strong>Amendment reason:</strong> {{ version.amendment_reason }}</span></div>{% endif %}
+  {% for key, text in version.sections.items %}<section><h4>{{ key|capfirst }}</h4><div class="text">{{ text|default:"—" }}</div></section>{% endfor %}
+  {% if version.signed_at %}<p class="muted" style="margin-top:var(--s6);padding-top:var(--s4);border-top:1px solid var(--line)">Signed {{ version.signed_at|date:"d M Y, H:i" }} by {{ version.signed_by|user_label }} · hash <span class="mono">{{ version.content_hash|slice:":12" }}</span></p>{% endif %}
+</article>
+{% endblock %}

@@ -1,0 +1,37 @@
+{% load static ui %}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{% block title %}Radiology{% endblock %} · Radiology</title>
+<link rel="preload" href="{% static 'web/fonts/geist-latin.woff2' %}" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{% static 'web/app.css' %}">
+<script src="{% static 'web/app.js' %}" defer></script>
+</head>
+<body>
+{% include "partials/sprite.html" %}
+{% with n=request.resolver_match.url_name %}
+<div class="shell">
+  <aside class="side">
+    <a class="brand" href="{% url 'orders' %}"><span class="brand-mark">{% icon "scan" %}</span>Radiology</a>
+    <nav aria-label="Main">
+      <a href="{% url 'orders' %}" {% if n == 'orders' or n == 'order-detail' or n == 'order-report' or n == 'report-version' %}aria-current="page"{% endif %}>{% icon "list" %}{% if user.is_radiologist %}My worklist{% else %}Worklist{% endif %}</a>
+      {% if user.role == 'front_desk' or user.role == 'admin' %}<a href="{% url 'order-new' %}" {% if n == 'order-new' %}aria-current="page"{% endif %}>{% icon "plus" %}New order</a>{% endif %}
+      {% if user.role != 'radiologist' %}<a href="{% url 'patients' %}" {% if n|slice:":7" == 'patient' %}aria-current="page"{% endif %}>{% icon "users" %}Patients</a>{% endif %}
+      {% if user.role == 'admin' %}<a href="/admin/">{% icon "settings" %}Administration</a>{% endif %}
+    </nav>
+    <div class="side-foot">
+      <div class="who"><b>{{ user.email }}</b><span>{{ user.get_role_display }}</span></div>
+      <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="ghost">{% icon "out" %}Log out</button></form>
+    </div>
+  </aside>
+  <main class="content">
+    <div class="wrap {% block wrap_class %}{% endblock %}">
+      {% if messages %}<div class="messages" role="status">{% for m in messages %}<div class="msg {{ m.tags }}">{% if m.tags == 'success' %}{% icon "check" %}{% elif m.tags == 'error' %}{% icon "alert" %}{% else %}{% icon "info" %}{% endif %}<span>{{ m }}</span></div>{% endfor %}</div>{% endif %}
+      {% block content %}{% endblock %}
+    </div>
+  </main>
+</div>
+{% endwith %}
+</body>
+</html>

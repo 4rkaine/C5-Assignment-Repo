@@ -1,0 +1,15 @@
+{% extends "portal/base.html" %}{% load ui %}{% block title %}Enter your code{% endblock %}
+{% block home_url %}{% url 'portal-login' %}{% endblock %}
+{% block main %}
+<section class="portal-card hero">
+  <h1>Check your email</h1>
+  <p class="lede">If <strong>{{ email }}</strong> is on file, we've sent a 4-digit code. It expires in 10 minutes.</p>
+  {% if dev_code %}<div class="devnote">{% icon "alert" %}<span>Development mode: no email is sent. The code is fixed.</span></div>{% endif %}
+  <form method="post" novalidate>{% csrf_token %}
+    <div class="field"><label for="code">One-time code</label>
+      <input id="code" name="code" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required autofocus></div>
+    <button class="block lg">View my results</button>
+  </form>
+  <p class="center" style="margin-top:var(--s4)"><a href="{% url 'portal-login' %}">Use a different email</a></p>
+</section>
+{% endblock %}

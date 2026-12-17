@@ -1,0 +1,79 @@
+{% extends "base.html" %}{% load ui static %}{% block title %}Report · {{ order.accession_number }}{% endblock %}
+{% block content %}
+<a class="crumb" href="{% url 'order-detail' order.pk %}">{% icon "back" %}{{ order.accession_number }}</a>
+<div class="page-head">
+  <div class="titles">
+    <h1>{{ order.procedure.name }} report</h1>
+    <div class="sub">
+      {% if version %}<span class="pill {{ version.status }}">{% if version.status == 'draft' %}Draft{% else %}Signed{% endif %}</span><span>Version {{ version.number }}</span>{% else %}<span class="pill ordered">Not started</span>{% endif %}
+      <span>{{ order.patient.last_name }}, {{ order.patient.first_name }} <span class="mono">· {{ order.patient.mrn }}</span></span>
+    </div>
+  </div>
+</div>
+
+<div class="reading">
+  <aside class="viewer" aria-label="Scan viewer">
+    <div class="viewer-stage">
+      <img src="{% static 'web/mock-scan.svg' %}" alt="Simulated axial CT slice, a placeholder image shown for every order">
+      <div class="ov tl">{{ order.patient.last_name|upper }}, {{ order.patient.first_name }}<br>{{ order.patient.mrn }}<br>DOB {{ order.patient.date_of_birth|date:"d M Y" }}</div>
+      <div class="ov tr">{{ order.procedure.get_modality_display }} · {{ order.procedure.body_part|default:"—" }}<br>{{ order.accession_number }}<br>{{ order.created_at|date:"d M Y" }}</div>
+      <div class="ov bl sim">SIMULATED IMAGE<br>NOT A REAL SCAN</div>
+      <div class="ov br">Img 1/1<br>W80 L40</div>
+    </div>
+    <div class="viewer-bar"><span>Axial · 5 mm</span><span>Placeholder image</span></div>
+  </aside>
+  <div class="stack">
+  {% if editable %}
+    <form method="post" id="report-form" class="panel editor" data-dirty-guard novalidate>{% csrf_token %}
+      <div class="body">
+        {% if version.amendment_reason %}<div class="msg info" style="margin-bottom:var(--s4)">{% icon "info" %}<span><strong>Amending.</strong> Reason: {{ version.amendment_reason }}</span></div>{% endif %}
+        {% for s in sections %}
+          <div class="field"><label for="section_{{ s.key }}">{{ s.title }}</label>
+            <textarea id="section_{{ s.key }}" name="section_{{ s.key }}">{{ s.text }}</textarea></div>
+        {% endfor %}
+      </div>
+      <div class="action-bar sticky"><div class="inner">
+        <span class="meta">{% if version %}Editing version {{ version.number }}. Signing locks it.{% else %}Not saved yet.{% endif %}</span>
+        <a class="btn ghost" href="{% url 'order-detail' order.pk %}">Back to order</a>
+        <button name="action" value="save" class="secondary">Save draft</button>
+        <button name="action" value="sign" data-confirm-dialog="sign-dialog">Sign report</button>
+      </div></div>
+      <dialog id="sign-dialog" aria-labelledby="sign-title">
+        <div class="body"><h2 id="sign-title">Sign this report?</h2>
+          <p class="muted">Signing locks this version{% if version %} (v{{ version.number }}){% endif %}. Later changes need an amendment, and every version is kept.</p></div>
+        <div class="action-bar"><button type="button" class="ghost" data-close>Keep editing</button>
+          <button type="submit" form="report-form" name="action" value="sign">Sign report</button></div>
+      </dialog>
+    </form>
+  {% elif version %}
+    <article class="panel report-doc">
+      {% if version.amendment_reason %}<div class="msg info" style="margin-bottom:var(--s5)">{% icon "info" %}<span><strong>Amended.</strong> Reason: {{ version.amendment_reason }}</span></div>{% endif %}
+      {% for key, text in version.sections.items %}<section><h4>{{ key|capfirst }}</h4><div class="text">{{ text|default:"—" }}</div></section>{% endfor %}
+      {% if version.signed_at %}<p class="muted" style="margin-top:var(--s6);padding-top:var(--s4);border-top:1px solid var(--line)">Signed {{ version.signed_at|date:"d M Y, H:i" }} by {{ version.signed_by|user_label }} · hash <span class="mono">{{ version.content_hash|slice:":12" }}</span></p>{% endif %}
+    </article>
+  {% else %}
+    <div class="panel"><div class="empty">{% icon "file" %}<h3>No report yet</h3><p>A report can be started once the order is assigned to a radiologist.</p></div></div>
+  {% endif %}
+
+    {% if can_amend %}
+    <section class="panel"><header><h2>Amend report</h2></header>
+      <form method="post" class="body">{% csrf_token %}
+        <p class="muted">Creates a new version. Earlier versions stay unchanged.</p>
+        <div class="field"><label for="reason">Reason for amendment</label><input id="reason" name="reason" required></div>
+        <button name="action" value="amend" class="block">Start amendment</button>
+      </form>
+    </section>
+    {% endif %}
+    {% if versions %}
+    <section class="panel"><header><h2>Versions</h2></header>
+      <ul class="version-list">
+      {% for v in versions reversed %}<li {% if v.pk == shown_version.pk %}aria-current="true"{% endif %}>
+        <div><a href="{% url 'report-version' order.pk v.number %}">Version {{ v.number }}</a>
+          <div class="muted" style="font-size:.8125rem">{% if v.signed_at %}{{ v.signed_at|date:"d M Y, H:i" }}{% else %}Not signed{% endif %}{% if v.amendment_reason %} · {{ v.amendment_reason|truncatechars:28 }}{% endif %}</div></div>
+        <span class="pill {{ v.status }}">{% if v.status == 'draft' %}Draft{% else %}Signed{% endif %}</span></li>{% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

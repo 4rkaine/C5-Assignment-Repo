@@ -1,0 +1,156 @@
+## You
+
+> django.core.exceptions.ImproperlyConfigured: Error loading psycopg_pool module.
+> Did you install psycopg[pool]?
+> (.venv) arjun@Arjuns-MacBook-Air-2 C5 % pip install psycopg
+> Requirement already satisfied: psycopg in ./.venv/lib/python3.15/site-packages (3.3.10)
+
+## Claude
+
+> The error was caused by a missing package. `psycopg` and `psycopg_pool` are separate packages, and Django's Postgres backend needs the pool one when you use connection pooling. Your `pip install psycopg` could not fix that because psycopg was already installed.
+> 
+> I installed the extra into your project venv:
+> 
+> ```bash
+> cd /Users/arjun/Documents/C5 && ./.venv/bin/python -m pip install "psycopg[pool]"
+> ```
+> 
+> This added `psycopg-pool 3.3.4`. A check confirms both modules now import (psycopg 3.3.10, pool 3.3.4).
+> 
+> I haven't re-run the Django command that failed. Run it again, or `python manage.py check`, to confirm the error is gone.
+
+## You
+
+> File "/Users/arjun/Documents/C5/.venv/lib/python3.15/site-packages/django/db/backends/utils.py", line 92, in _execute_with_wrappers
+>     return executor(sql, params, many, context)
+>   File "/Users/arjun/Documents/C5/.venv/lib/python3.15/site-packages/django/db/backends/utils.py", line 100, in _execute
+>     with self.db.wrap_database_errors:
+>          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+>   File "/Users/arjun/Documents/C5/.venv/lib/python3.15/site-packages/django/db/utils.py", line 94, in __exit__
+>     raise dj_exc_value.with_traceback(traceback) from exc_value
+>   File "/Users/arjun/Documents/C5/.venv/lib/python3.15/site-packages/django/db/backends/utils.py", line 103, in _execute
+>     return self.cursor.execute(sql)
+>            ~~~~~~~~~~~~~~~~~~~^^^^^
+>   File "/Users/arjun/Documents/C5/.venv/lib/python3.15/site-packages/psycopg/cursor.py", line 117, in execute
+>     raise ex.with_traceback(None)
+> django.db.utils.IntegrityError: could not create unique index "accounts_user_email_b2644a56_uniq"
+> DETAIL:  Key (email)=() is duplicated.
+
+## Claude
+
+> Found the cause. Migration `0001` allowed blank emails, and three test users (`ark.frontdesk`, `ark.staff`, `ark.radiologist`) have `email=''`. Migration `0002` adds a plain `unique=True`, so Postgres sees several blank emails as duplicates. Migration `0002` isn't applied yet (only `0001` is recorded), so I can fix it in place. I'll make uniqueness apply only to non-blank emails, which keeps the existing rows and doesn't invent addresses for them.
+> 
+> The migration now applies. The failure came from `accounts.0002`, which made `email` unique. Three test users (`ark.frontdesk`, `ark.staff`, `ark.radiologist`) have a blank email, and Postgres treated those blanks as duplicates.
+> 
+> I made uniqueness apply only to non-blank emails:
+> 
+> - **[accounts/models.py](accounts/models.py)**: `email` is no longer `unique=True`. `User.Meta` now has a partial `UniqueConstraint` on `email` where it isn't `''`.
+> - **[accounts/migrations/0002_alter_user_email_loginotp.py](accounts/migrations/0002_alter_user_email_loginotp.py)**: the `AlterField` drops `unique`, and an `AddConstraint` adds the partial constraint. I edited this migration in place because it had never been applied; only `0001` was recorded.
+> 
+> `makemigrations --check` reports no changes, `migrate` completes, and `manage.py check` is clean.
+> 
+> Two things to know:
+> 
+> - The three blank-email users can't log in, because login is by email and one-time code. Give them real addresses if you need them to sign in.
+> - `manage.py` doesn't read `.env` on its own. I sourced it for these commands, so your shell probably exports the same variables. Without them, Django tries database `radiology` as the default user and fails.
+
+## You
+
+> Trying to login, I see a CSRF error, is CSRF an env var? Set it to backend server
+
+## You
+
+> Forbidden (403)
+> CSRF verification failed. Request aborted.
+> Help
+> Reason given for failure:
+> 
+> ```
+>     CSRF token from POST incorrect.
+>     
+> ```
+> 
+> In general, this can occur when there is a genuine Cross Site Request Forgery, or when [Django’s CSRF mechanism](https://docs.djangoproject.com/en/6.1/ref/csrf/) has not been used correctly. For POST forms, you need to ensure:
+> 
+> * Your browser is accepting cookies.
+> * The view function passes a `request` to the template’s `render` method.
+> * In the template, there is a `{% csrf_token %}` template tag inside each POST form that targets an internal URL.
+> * If you are not using `CsrfViewMiddleware`, then you must use `csrf_protect` on any views that use the `csrf_token` template tag, as well as those that accept the POST data.
+> * The form has a valid CSRF token. After logging in in another browser tab or hitting the back button after a login, you may need to reload the page with the form, because the token is rotated after a login.
+> 
+> You’re seeing the help section of this page because you have `DEBUG = True` in your Django settings file. Change that to `False`, and only the initial error message will be displayed.
+> You can customize this page using the CSRF_FAILURE_VIEW setting.
+
+## Claude
+
+> CSRF isn't a separate setting. The env var is `DJANGO_CSRF_TRUSTED_ORIGINS`, and I've set it in `.env` to the backend:
+> 
+> ```
+> DJANGO_CSRF_TRUSTED_ORIGINS=http://localhost:8000
+> ```
+> 
+> Settings load it correctly. Restart the dev server, then try the login again.
+> 
+> If you open the site as `http://127.0.0.1:8000` instead of `localhost`, add that origin too, comma-separated: `http://localhost:8000,http://127.0.0.1:8000`. Django compares the full origin, scheme and port included, so the two aren't interchangeable.
+> 
+> I haven't retried the login myself.
+
+## You
+
+> Do patient logins also use the same 9999 code? It tells me its invalid/expired
+
+## Claude
+
+> Yes. Patients use the same `OTP_FIXED_CODE`, which is `9999` in `.env`. The patient code is the same as the staff one, and it's only used in the temporary fixed-code setup.
+> 
+> The "invalid/expired" message is more likely caused by the email, though. A code is only issued if a patient record has that exact email, compared case-insensitively. Otherwise the login page silently does nothing, and entering `9999` then fails. Our database has no portal codes at all, so none has ever been issued.
+> 
+> Only 30,001 of the 300,001 patients have an email, and most of those are sample records. Try one of these:
+> 
+> - `lt10@patients.test`
+> - `lt20@patients.test`
+> - `lt30@patients.test`
+> 
+> Enter the email on the login page first, then `9999` on the verify page. Codes expire after 10 minutes and lock after 5 wrong attempts, so request a new one if you've waited or tried several times.
+
+## You
+
+> There are a couple of changes I want to make:
+> 
+> 1) This patient login still doesnt seem to work fine, is that a completely separate page/route? Or the same login route as for staff?
+> 2) Pagination of orders isnt great. Currently, you scroll to the bottom of the 25 list, it just says show older and clicking it resets to the top and shows a new set. We need to be very clear and direct with pagination. We need to just render more automatically as the user scrolls, dont expect a click to show more. So load the data with pagination, but render smoothly in the background as data comes in. Until all the data is loaded, show a loading spinner at the bottom, so even if users filter while data is laoding, they know this is not all data and more is coming in.
+> 
+> Dont add bloat, look at existing functions for these 2, and make the simplest fix needed
+
+## Claude
+
+> Looking at `app.js` and the styles now, then I'll wire infinite scroll onto the existing keyset paging.
+> 
+> **1) Patient login** is a separate route. It lives at `/patient/login/` and `/patient/verify/`, with its own session and its own codes. Staff login is `/` and `/login/verify/`. A patient email entered on the staff page won't work, and the other way round.
+> 
+> I ran the patient flow in a test and it worked: `lt10@patients.test`, then `9999`, then redirected to `/patient/` with a 200. I deleted the one code row that test created. So I can't reproduce your failure. What exactly do you see: which URL, which email, and what message? The most likely causes are an email that isn't on a patient record, or the staff page.
+> 
+> **2) Orders pagination** now loads the next 25 automatically as you near the bottom. It reuses the existing keyset paging.
+> 
+> - **View:** [web/views.py](web/views.py) returns only the next rows when a `rows` parameter is present.
+> - **Template:** I moved the table rows into [_order_rows.html](web/templates/web/_order_rows.html) so both responses share them, and the "Older orders" button is now a spinner.
+> - **Script:** [app.js](web/static/web/app.js) uses an `IntersectionObserver` that starts loading 600px before the bottom. It keeps appending until the data runs out, then removes the spinner.
+> - **Filters:** changing a filter reloads the list, and the new list shows its own spinner until it's fully loaded.
+> - **Failures:** if a fetch fails, the spinner row says so and retries after 3 seconds.
+> - **Without JavaScript:** the "Older orders" link still works.
+> 
+> I checked the first page (25 rows plus the spinner marker) and the fetched page (25 rows, no page wrapper), and the `web` and `portal` tests pass. I haven't tried the scrolling in a browser.
+
+## You
+
+> Ok, this is fine. On the landing page, the patient login link is too small and hidden. Make it larger and more prominent
+
+## Claude
+
+> Replacing the small hint line with a full-width secondary button, set apart under a divider.
+> 
+> No `user` icon exists, so I'll use `file` (results).
+> 
+> The patient login link on the landing page is now a full-width button labelled "View your scan results", with a file icon. It sits under the sign-in form with a divider and an "Are you a patient?" line above it. I haven't looked at it in a browser. The page renders and the `web` tests pass.
+> 
+> The button is a bordered secondary style, so it stands out from the sign-in button above it without competing with it. It's 3rem tall with 1rem text. The edits are in [login.html](web/templates/web/login.html) and [app.css](web/static/web/app.css) (new `.patient-cta` rules).

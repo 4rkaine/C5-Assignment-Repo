@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% load ui %}{% block title %}{{ title }}{% endblock %}{% block wrap_class %}narrow{% endblock %}
+{% block content %}
+<a class="crumb" href="{% url 'patients' %}">{% icon "back" %}Patients</a>
+<div class="page-head"><div class="titles"><h1>{{ title }}</h1></div></div>
+<form method="post" class="panel" novalidate><div class="body">{% csrf_token %}
+  {{ form.non_field_errors }}
+  <div class="form-grid">
+    {% include "partials/field.html" with field=form.first_name %}{% include "partials/field.html" with field=form.last_name %}
+    {% include "partials/field.html" with field=form.date_of_birth %}{% include "partials/field.html" with field=form.sex %}
+    <div class="full">{% include "partials/field.html" with field=form.mrn %}</div>
+    {% include "partials/field.html" with field=form.phone %}{% include "partials/field.html" with field=form.email %}
+  </div>
+  <div class="action-bar"><a class="btn ghost" href="{% url 'patients' %}">Cancel</a><button>Save patient</button></div>
+</div></form>
+{% endblock %}

@@ -1,0 +1,97 @@
+{% extends "base.html" %}{% load ui %}{% block title %}{{ order.accession_number }}{% endblock %}
+{% block content %}
+<a class="crumb" href="{% url 'orders' %}">{% icon "back" %}Worklist</a>
+<div class="page-head">
+  <div class="titles">
+    <h1>{{ order.procedure.name }}</h1>
+    <div class="sub"><span class="pill {{ order.status }}">{{ order.get_status_display }}</span>
+      <span class="acc">{{ order.accession_number }}</span>
+      {% if order.priority != 'routine' %}<span class="prio {{ order.priority }}">{{ order.get_priority_display }}</span>{% endif %}
+      <span>Created {{ order.created_at|date:"d M Y, H:i" }}</span></div>
+  </div>
+  <div class="actions">
+    {% if can_write %}<a class="btn" href="{% url 'order-report' order.pk %}">{% icon "file" %}{% if has_report %}Continue report{% else %}Write report{% endif %}</a>
+    {% elif can_open_report %}<a class="btn" href="{% url 'order-report' order.pk %}">{% icon "file" %}Open report</a>{% endif %}
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="stack">
+    <section class="panel">
+      <header><h2>Order details</h2></header>
+      <div class="body">
+        <dl class="facts">
+          <dt>Patient</dt>
+          <dd>{% if user.role != 'radiologist' %}<a href="{% url 'patient-detail' order.patient.pk %}">{{ order.patient.last_name }}, {{ order.patient.first_name }}</a>{% else %}{{ order.patient.last_name }}, {{ order.patient.first_name }}{% endif %}
+            <span class="muted mono"> · {{ order.patient.mrn }}</span></dd>
+          <dt>Date of birth</dt><dd class="tnum">{{ order.patient.date_of_birth|date:"d M Y" }} · {{ order.patient.get_sex_display }}</dd>
+          <dt>Imaging center</dt><dd>{{ order.center.name }}</dd>
+          <dt>Procedure</dt><dd>{{ order.procedure.name }} <span class="muted">· {{ order.procedure.get_modality_display }}</span></dd>
+          <dt>Clinical indication</dt><dd>{{ order.clinical_indication|default:"—" }}</dd>
+          <dt>Scheduled</dt><dd class="tnum">{{ order.scheduled_at|date:"d M Y, H:i"|default:"Not scheduled" }}</dd>
+          <dt>Radiologist</dt><dd>{% if order.assigned_to %}{{ order.assigned_to|user_label }}{% else %}<span class="muted">Unassigned</span>{% endif %}</dd>
+        </dl>
+        {% if can_assign %}
+        <form method="post" action="{% url 'order-assign' order.pk %}" class="inline-form" style="margin-top:var(--s4);padding-top:var(--s4);border-top:1px solid var(--line)">{% csrf_token %}
+          <label class="sr-only" for="radiologist">Radiologist</label>
+          <select id="radiologist" name="radiologist" required><option value="">Select a radiologist…</option>
+            {% for r in radiologists %}<option value="{{ r.pk }}" {% if order.assigned_to_id == r.pk %}selected{% endif %}>{{ r|user_label }}</option>{% endfor %}</select>
+          <button>{% if order.assigned_to %}Reassign{% else %}Assign{% endif %}</button>
+        </form>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="panel">
+      <header><h2>Activity</h2></header>
+      <div class="body"><ol class="timeline">
+        {% for e in history %}<li {% if e|is_key_event %}class="key"{% endif %}>
+          <div>{{ e|audit_label }}<div class="who2">{{ e.actor|user_label|default:"Patient" }}</div></div>
+          <time datetime="{{ e.created_at|date:'c' }}">{{ e.created_at|date:"d M, H:i" }}</time></li>{% endfor %}
+      </ol></div>
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="panel">
+      <header><h2>Report</h2></header>
+      <div class="body">
+        {% if latest_version %}
+          <p><span class="pill {{ latest_version.status }}">{% if latest_version.status == 'draft' %}Draft{% else %}Signed{% endif %}</span> <span class="muted">Version {{ latest_version.number }}</span></p>
+          {% if latest_version.signed_at %}<p class="muted">Signed {{ latest_version.signed_at|date:"d M Y, H:i" }}</p>{% endif %}
+        {% else %}<p class="muted">{% if order.status == 'ordered' %}Assign a radiologist to begin reporting.{% else %}No report started yet.{% endif %}</p>{% endif %}
+      </div>
+    </section>
+
+    {% if can_share or share_links %}
+    <section class="panel">
+      <header><h2>Patient access</h2>{% if can_share %}<form method="post" action="{% url 'share-create' order.pk %}">{% csrf_token %}<button class="secondary sm">{% icon "link" %}Create link</button></form>{% endif %}</header>
+      <div class="body">
+        {% if new_share_url %}
+          <p><strong>Copy this link now.</strong> It is shown only once.</p>
+          <div class="link-box"><code id="share-url">{{ new_share_url }}</code><button type="button" class="secondary sm" data-copy="#share-url">Copy</button></div>
+        {% endif %}
+        {% if share_links %}
+          <ul class="version-list" style="margin:{% if new_share_url %}var(--s4){% else %}0{% endif %} calc(var(--s4) * -1) calc(var(--s4) * -1)">
+          {% for l in share_links %}<li><div>{{ l.created_at|date:"d M Y" }}<div class="muted" style="font-size:.8125rem">{% if l.revoked_at %}Revoked{% else %}Expires {{ l.expires_at|date:"d M" }}{% endif %} · {{ l.access_count }} view{{ l.access_count|pluralize }}</div></div>
+            {% if not l.revoked_at and can_share %}<form method="post" action="{% url 'share-revoke' order.pk l.pk %}">{% csrf_token %}<button class="ghost sm">Revoke</button></form>{% endif %}</li>{% endfor %}
+          </ul>
+        {% elif not new_share_url %}<p class="muted">{% if can_share %}No links yet. Create one to give the patient access to the signed report.{% else %}Links can be created once a report is signed.{% endif %}</p>{% endif %}
+      </div>
+    </section>
+    {% endif %}
+
+    {% if can_cancel %}
+    <details class="danger-zone">
+      <summary>Cancel this order {% icon "alert" %}</summary>
+      <div class="body">
+        <form method="post" action="{% url 'order-cancel' order.pk %}">{% csrf_token %}
+          <div class="field"><label for="reason">Reason <span class="muted" style="font-weight:400">(optional)</span></label><input id="reason" name="reason"></div>
+          <button class="danger" onclick="return confirm('Cancel this order? This cannot be undone.')">Cancel order</button>
+        </form>
+      </div>
+    </details>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

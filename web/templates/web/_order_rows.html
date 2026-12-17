@@ -1,0 +1,11 @@
+{% load ui %}{% for o in orders %}
+  <tr>
+    <td><a class="acc primary" href="{% url 'order-detail' o.pk %}">{{ o.accession_number }}</a>{% if o.priority != 'routine' %}<br><span class="prio {{ o.priority }}">{{ o.get_priority_display }}</span>{% endif %}</td>
+    <td><a class="primary" href="{% url 'order-detail' o.pk %}">{{ o.patient.last_name }}, {{ o.patient.first_name }}</a><span class="secondary-line mono">{{ o.patient.mrn }}</span></td>
+    <td>{{ o.procedure.name }}<span class="secondary-line">{{ o.procedure.get_modality_display }}</span></td>
+    {% if multi_center %}<td>{{ o.center.code }}<span class="secondary-line">{{ o.center.name }}</span></td>{% endif %}
+    <td><span class="pill {{ o.status }}">{{ o.get_status_display }}</span></td>
+    <td>{% if o.assigned_to %}{{ o.assigned_to|user_label }}{% else %}<span class="muted">Unassigned</span>{% endif %}</td>
+    <td class="nowrap tnum">{{ o.created_at|date:"d M Y" }}<span class="secondary-line">{{ o.created_at|date:"H:i" }}</span></td>
+  </tr>
+{% endfor %}
